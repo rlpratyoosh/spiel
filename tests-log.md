@@ -117,3 +117,16 @@
   - TestStaticHandlers_NoAPIFallbackAndSlugCheck checks /games/../secret/game.js returns 404; Go's default http.ServeMux returns 307 redirect for uncleaned .. segments unless normalized/rejected before mux, keeping the traversal guard strict per tests-plan.md.
   - Created only 4 new non-empty files under tests/ (tests/unit/ws/origin_test.go, tests/unit/api/middleware_test.go, tests/e2e/api/security_test.go, tests/unit/arch/serve_imports_test.go); no files outside tests/ were touched, no git commit/checkout/reset/branch commands were run, and no long dashes (U+2014 or U+2013) were used.
   - Verified go vet -tags=e2e and go test -race -tags=e2e -c -o /dev/null passed with exit code 0 across all four packages, and go test -race -tags=e2e -v ./tests/unit/ws/... ./tests/unit/api/... ./tests/e2e/api/... ./tests/unit/arch/... exited 1 with FAIL in all four packages on the current m0 stubs.
+
+## m8: Embedded platform shell UI and hub components
+
+- **Role:** test
+- **Summary:** Added upfront m8 web security and shell-embed unit tests in tests/unit/web/security_test.go covering unsafe DOM sinks, inline styles/tags, external asset URLs, responsive 100dvh and prefers-reduced-motion CSS, and required embedded shell files. Verified the package passes go vet and compiles cleanly with go test -race -c, and fails red across all 5 test functions on the current m0 stubs where web/ does not exist.
+- **Key Files:**
+  - `tests/unit/web/security_test.go`: Black-box unit tests (package web_test) scanning web/ for forbidden DOM sinks (innerHTML, outerHTML, insertAdjacentHTML, document.write, inline script bodies), style-src 'self' violations (inline style attributes, setAttribute style, style tags), external http/https asset URLs, core shell CSS 100dvh and prefers-reduced-motion rules, and web/embed.go plus all required shell files.
+- **Contracts & Decisions:**
+  - Because web/ does not exist yet on the current m0 stubs, tests/unit/web/security_test.go avoids importing spiel/web directly and instead resolves the repo root via runtime.Caller(0) to inspect web/ and web/embed.go from disk so the test package compiles cleanly and fails red until m8 creates web/.
+  - TestWebSecurity_NoUnsafeDOMSinks, TestWebSecurity_NoInlineStylesOrTags, and TestWebSecurity_NoExternalAssetURLs recursively scan all matching files under web/ so they will automatically cover web/games/* plugin directories introduced in m9 as well.
+  - TestWebEmbed_ShellFilesPresent checks web/embed.go declares package web, //go:embed patterns (index.html, favicon.svg, css/*, js/*, js/components/*), and var FS embed.FS, and verifies all 22 required shell HTML/SVG/CSS/JS files from architecture.md exist and are non-empty.
+  - Created only one new non-empty file under tests/ (tests/unit/web/security_test.go); no prior tests or files outside tests/ were modified, no git commit/checkout/reset/branch commands were run, and no long dashes (U+2014 or U+2013) were used.
+  - Verified go vet ./tests/unit/web/... and go test -race -c -o /dev/null ./tests/unit/web/... passed with exit code 0, and go test -race -v ./tests/unit/web/... exited 1 with FAIL on all 5 test functions due to missing web/ directory.

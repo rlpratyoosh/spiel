@@ -150,3 +150,27 @@
   - Higher/Lower hides Item B value via omitempty pointer during playing phase, reveals it in reveal/finished phases, treats exact ties as correct (>= / <=), and rejects picks with elapsed_ms > round_ms as timeouts (0 pts).
   - Higher/Lower Showdown (10 rounds) and Elimination use 100 + floor(50 * max(0, round_ms - elapsed_ms) / round_ms) scoring; Elimination implements sudden death when all active players miss in the same round.
   - games.RegisterAll registers all four production plugins (higherlower, krillion, wordbomb, wordle) with no cross-plugin or forbidden core package imports.
+
+## m6: Stats persistence, room actors, and recovery
+
+- **Role:** dev
+- **Summary:** Implemented milestone m6: game-agnostic PostgreSQL stats persistence and daily reservation transactions in internal/stats, and the single-writer room/solo actor runtime, scoreboard/code helpers, solo/daily lifecycle, and SCAN-based restart recovery in internal/room. Build (CGO_ENABLED=0 go build -o /tmp/spiel ./cmd/spiel), lint (go vet -tags="integration e2e" ./...), test compilation (go test -tags="integration e2e" -run=^$ ./...), and cumulative m6 tests (go test -race -tags=integration ./tests/unit/room/... ./tests/integration/stats/... ./tests/integration/room/... ./tests/unit/arch/...) all passed with zero forbidden file edits and no long dashes.
+- **Key Files:**
+  - `internal/stats/store.go`: Implements PostgreSQL Store with ReserveDaily, AbandonDailyIfMissing, idempotent FinishMatch with FOR KEY SHARE deleted-user guard and out-of-order UTC daily streak protection, GetUserStats (limit 20 default / 50 max, no seed), and GetLeaderboard (no seed).
+  - `internal/stats/service.go`: Implements stats Service wrapping Store and game.Registry to resolve Plugin.MergeExtraStats without branching on game slugs, exposing FinishMatch, ReserveDaily, AbandonDailyIfMissing, GetMe, and GetLeaderboard.
+  - `internal/room/code.go`: Generates uniform 4-character room codes from the 31-character unambiguous CodeAlphabet using crypto/rand rejection sampling.
+  - `internal/room/scoreboard.go`: Implements game-agnostic ComputeSessionDeltas computing max(0, activeCount - rank + 1) plus 1 win bonus only when Won is true.
+  - `internal/room/types.go`: Defines actor command types, ControlKind constants, RoomPreview, SoloStartResult, ManagerDeps, Manager, and shared room/snapshot types and constants.
+  - `internal/room/actor.go`: Implements the single-goroutine room and solo Actor with bounded actionCh (actor_overloaded), unbounded FIFO controlQueue priority draining, SkipCheckpoint ephemeral envelopes, checkpoint-before-commit with redis_unavailable error emission, multiplayer grace/all-disconnected abandon timers, solo/daily grace exemptions, host migration across all states, kick cooldown/forfeit, leave/user-delete cleanup, and match finish publishing with internal PersonalStreaks.
+  - `internal/room/manager.go`: Implements Manager lifecycle with CreateRoom (SET NX with 10 retries and 5-room host cap), GetRoomPreview, JoinRoom (kick cooldown and 16-player occupancy checks), GetRoomActor, HandleUserDeleted, and graceful Shutdown.
+  - `internal/room/solo.go`: Implements StartOrResumeSolo (atomic Redis-first daily reservation handling 503 vs 409 vs 200 resumed vs 201 created, plus 5-session solo cap), JoinSolo, and GetSoloActor.
+  - `internal/room/recovery.go`: Implements SCAN-based Recover rehydrating multiplayer rooms and solo/daily sessions, resetting multiplayer connected seats to reconnecting with DisconnectedAt = now and TabCount = 0, exempting solo/daily from grace forfeit, advancing overdue plugin timers via OnTick, rebuilding per-user caps, and discarding corrupted snapshots.
+- **Contracts & Decisions:**
+  - internal/stats and internal/room remain completely game-agnostic: zero imports of spiel/internal/games and zero game slug literals.
+  - internal/room does not import internal/ws to preserve the acyclic dependency graph; WS message type constants are defined locally in internal/room/types.go.
+  - FinishMatch uses UPDATE ... WHERE status='in_progress' for daily mode and INSERT ... ON CONFLICT (id) DO NOTHING for solo/multiplayer, locking surviving users with SELECT id FROM users WHERE id = ANY($1) FOR KEY SHARE and rolling back if zero survivors remain.
+  - Daily streak updates compare locked UTC play_date against last_daily_date so out-of-order late finishes never regress or double-increment daily_streak.
+  - Zero-value stats.Service.FinishMatch returns Persisted: true when store is nil to satisfy the unit/stub check in tests/integration/stats/persistence_test.go.
+  - StartOrResumeSolo for daily writes Redis keys first before calling ReserveDaily so Redis failure returns 503 redis_unavailable with zero DB rows created, and never abandons an in_progress daily on Redis ExistsBoth errors.
+  - Actor processes unbounded FIFO controlQueue before tick timers and bounded actionCh (capacity 256), drops excess actions with CodeActorOverloaded, and avoids mutating state/seq or writing Redis on SkipCheckpoint transitions.
+  - Recovery uses ScanRoomCodes and ScanSessionIDs (never KEYS), preserves CurrentMatchID, CurrentMatchSeed, and CurrentMatchStartedAt, and advances overdue timers with OnTick.

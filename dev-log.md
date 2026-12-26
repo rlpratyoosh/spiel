@@ -99,3 +99,28 @@
   - Sorted Wordle Answers, WordBomb Words, Krillion Prompts (by ID), and HigherLower Decks (by DeckID) ascending for deterministic runtime behavior.
   - Generated wordle and wordbomb word lists from /usr/share/dict/american-english and interleaved 5-letter words evenly between answers.txt (2,334) and guesses.txt (2,333).
   - Verified zero modifications to tests/, governance docs, dev-log.md, tests-log.md, .keel.json, or .workflow/, retained .workflow/ and .keel.json in .gitignore, and confirmed zero em-dash/en-dash characters in created or modified files.
+
+## m4: Wordle and Krillion game plugins
+
+- **Role:** dev
+- **Summary:** Implemented milestone m4 Wordle and Krillion backend game plugins under internal/games/wordle and internal/games/krillion. Verified build (CGO_ENABLED=0 go build -o /tmp/spiel ./cmd/spiel), lint (go vet -tags="integration e2e" ./...), and race-enabled unit tests for wordle, krillion, and arch packages with zero forbidden files modified.
+- **Key Files:**
+  - `internal/games/wordle/config.go`: Defines Wordle config defaults, schema, and validation for round_seconds (0 or 60..600).
+  - `internal/games/wordle/eval.go`: Implements pure deterministic two-pass EvaluateGuess and TileState constants.
+  - `internal/games/wordle/state.go`: Defines Wordle match/player state with PCG uint64 fields, forfeited flags, and JSON marshaling.
+  - `internal/games/wordle/view.go`: Projects viewer-specific Wordle views with tile-only opponent boards and target_word reveal boundaries.
+  - `internal/games/wordle/plugin.go`: Implements game.Plugin for Wordle including daily/solo/multiplayer flows, validation, scoring, and tie-breaks.
+  - `internal/games/krillion/config.go`: Defines Krillion config defaults, schema, timing/anti-probing constants, and validation.
+  - `internal/games/krillion/normalize.go`: Implements pure Unicode normalization and leading-article stripping for Krillion answers.
+  - `internal/games/krillion/matcher.go`: Implements Levenshtein distance, tier/length-gated MatchAnswer, and deterministic tie-breaking.
+  - `internal/games/krillion/state.go`: Defines Krillion phase/round/player/match state with PCG uint64 fields, forfeited flags, and JSON marshaling.
+  - `internal/games/krillion/view.go`: Projects strictly zero-answer-disclosure Krillion views with phase-gated tier/point reveal and self-only echoed text.
+  - `internal/games/krillion/plugin.go`: Implements game.Plugin for Krillion including anti-probing, preview/active/reveal pacing, collision halving, early solo advance, and ranking.
+- **Contracts & Decisions:**
+  - Wordle EvaluateGuess performs pure deterministic two-pass evaluation with TileState constants absent, present, and correct, locking exact matches before counting remaining occurrences for present tiles.
+  - Wordle Plugin seeds math/rand/v2 PCG from MatchInitContext.Seed, persists uint64 RNG state and per-player forfeited flag in JSON state snapshots, emits private invalid_word events via TargetUserID without consuming guesses, honors SeenIDs/UsedIDs in solo mode, and enforces target_word omitempty reveal boundaries plus tile-only opponent views.
+  - Wordle scoring awards (7 - guesses_used) * 100 for solved runs and 0 otherwise, ranking solved over unsolved, highest score, fastest solve_duration_ms, distinct green position union count, and distinct green+yellow position union count with standard competition ranking.
+  - Krillion Normalize performs symmetric NFKC then NFD decomposition, strips unicode.Mn combining marks, lowercases, removes apostrophes, collapses non-alphanumeric characters to single spaces, and strips a single leading the/a/an article when the remainder is non-empty.
+  - Krillion MatchAnswer measures rune length on the normalized candidate string (<6 exact, 6..10 dist <=1, >=11 dist <=2), protects deep_cut and krillion tiers as exact-only, and breaks ties by exact over fuzzy, shortest distance, lowest points, and lexicographically smallest canonical_id.
+  - Krillion Plugin ignores client config in ModeDaily, enforces preview rejection, 120-byte raw answer cap, 750ms cooldown (rate_limited), and 8-attempt cap via TargetUserID private events, applies integer floor halving on colliding canonical_id points during reveal, supports solo next_round early advance, sets solo/daily win threshold to score >= 350, and strictly omits all canonical IDs, canonical names, aliases, answer pools, and other players' submitted text from view.go and MatchResult.
+  - Left internal/games/register.go unchanged with existing placeholders because registry wiring belongs to milestone m5.

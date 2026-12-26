@@ -307,7 +307,7 @@ spiel/
 │   └── ws/             # Origin check, Hub, client loops, subscribe-before-snapshot handler
 ├── data/               # Embedded static datasets (wordle, krillion, wordbomb, higherlower)
 ├── web/                # Embedded vanilla ES module shell, CSS tokens, and game themes
-├── tests/              # Unit, integration, E2E, AST arch audits, and UI smoke matrix
+├── tests/              # Unit, integration, E2E, AST arch audits, and manual UI smoke checklist
 ├── compose.yml         # Local PostgreSQL 17 + Redis 7 (noeviction)
 ├── .env.example        # Environment configuration template
 ├── spec.md             # Technical specification

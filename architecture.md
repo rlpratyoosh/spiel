@@ -2,7 +2,7 @@
 
 **Stage:** `architecture`
 **Source of Truth:** [spec.md](file:///home/sp/battlestation/spiel/spec.md)
-**Target Runtime:** Single Go binary (Go 1.23+), embedded static UI and datasets via `go:embed`, PostgreSQL 17, Redis 7, zero Node/bundler dependency.
+**Target Runtime:** Single Go binary (Go 1.26+), embedded static UI and datasets via `go:embed`, PostgreSQL 17, Redis 7, zero Node/bundler dependency.
 
 ---
 
@@ -1135,7 +1135,7 @@ Registers `wordle`, `krillion`, `wordbomb`, and `higherlower`. Adding or removin
   func (idx *FragmentIndex) PickFragment(rng *rand.Rand, used map[string]struct{}, minCandidates int) (string, bool)
   // Fallback: minCandidates -> 5 -> 1 -> ("", false) meaning dictionary exhausted.
   ```
-* **Config:** `lives` (default `3`, range `1..3`), `initial_fuse_ms` (default `10000`, range `6000..15000`), `difficulty` (`"easy"`=50 | `"normal"`=20 | `"hard"`=8 `min_candidates`), `alphabet_mode` (`"21"` default excluding Q,V,X,Y,Z | `"26"`).
+* **Config:** `starting_lives` (default `3`, range `1..3`), `initial_fuse_ms` (default `10000`, range `6000..15000`), `difficulty` (`"easy"`=50 | `"normal"`=20 | `"hard"`=8 `min_candidates`), `alphabet_mode` (`"21"` default excluding Q,V,X,Y,Z | `"26"`).
 * **Fuse formula:** `max(3500, initial_fuse_ms - turn_index * 250)` where `turn_index` increments after every completed turn (accepted word or explosion).
 * **Actions:**
   * `typing` (`{ "draft": string }`): active player only, capped at `64` ASCII chars, throttled `~10 Hz`; returns `Transition{ State: state, SkipCheckpoint: true, Events: [ { Type: "typing_update", ... } ] }` without mutating durable match state or incrementing durable `seq`.
@@ -1149,7 +1149,7 @@ Registers `wordle`, `krillion`, `wordbomb`, and `higherlower`. Adding or removin
 * **Files:** `config.go`, `plugin.go`, `state.go`, `view.go`
 * **Constructor:** `func New(ds *dataset.HigherLowerData) *Plugin`
 * **Metadata:** `Slug: "higherlower"`, `MinPlayers: 2`, `MaxPlayers: 12`, `SupportsSolo: true`, `SupportsDaily: false`, `SoloHasWinCondition: false`, `ThemeSlug: "higherlower"`.
-* **Config:** `deck_id` (`"mixed"` or specific deck ID), `mp_mode` (`"showdown"` default | `"elimination"`), `round_ms` (default `10000`, range `5000..20000`).
+* **Config:** `deck` (`"mixed"` or specific deck ID), `variant` (`"showdown"` default | `"elimination"`), `round_ms` (default `10000`, range `5000..20000`).
 * **Actions:**
   * `pick` (`{ "choice": "higher" | "lower" }`): exact ties always count as correct. Picks with `elapsed_ms > round_ms` are treated as timeouts (`0` pts).
   * `next_round` (Solo only during `reveal` phase): advances immediately instead of waiting for `1.5s` auto-advance.

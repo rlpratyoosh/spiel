@@ -50,7 +50,7 @@ Every section below maps 1-to-1 and in exact order to `m1..m10` in [plan.md](fil
   * `TestPasswordHasher_VerifyDummy`: executes constant-time dummy Argon2id check cleanly.
   * `TestPasswordHasher_SemaphoreSaturation`: holding 2 concurrent Argon2id slots causes a 3rd caller to fail fast after `250ms` with `apperr.CodeAuthBusy` and `RetryAfter == 1`.
 * **`tests/unit/auth/ratelimit_test.go`**
-  * `TestIPRateLimiter_BurstAndRefill`: allows burst `10`, blocks 11th with `retryAfter > 0`, refills at `5/min` using fake `time.Time`.
+  * `TestIPRateLimiter_BurstAndRefill`: allows burst `10`, blocks 11th with `retryAfter > 0`, refills at `10/min` using fake `time.Time` and evicts idle entries past `15m`.
   * `TestIPRateLimiter_IdleEvictionAndLRU`: evicts entries idle past `10m` and drops least-recently-seen entry when `maxEntries` is reached with no idle entries.
 * **`tests/integration/auth/revocation_test.go`** (`//go:build integration`)
   * `TestAuthService_LoginLogoutAndDummyHash`: verifies valid login sets session hash in DB, unknown user runs dummy check and returns `invalid_credentials`, logout deletes session row.
@@ -185,9 +185,10 @@ Every section below maps 1-to-1 and in exact order to `m1..m10` in [plan.md](fil
 **Command:** `go test -race ./tests/unit/web/... ./tests/unit/api/...`
 
 * **`tests/unit/web/security_test.go`** (extended)
+* **`tests/unit/web/plugins_test.go`**
   * `TestWebPlugins_AllFourEmbeddedAndValid`: asserts `web.FS` contains `game.js` and `theme.css` for `wordle`, `krillion`, `wordbomb`, and `higherlower`; each `game.js` exports `default` with matching `slug`, `themeClass`, and `mount` function; each `theme.css` includes `prefers-reduced-motion`.
   * `TestWebSecurity_NoUnsafeDOMSinks` / `TestWebSecurity_NoInlineStylesOrTags` / `TestWebSecurity_NoExternalAssetURLs` now cover all 4 `web/games/*/` plugin directories automatically.
-* **`tests/unit/api/middleware_test.go`** (extended)
+* **`tests/unit/api/static_games_test.go`**
   * `TestStaticHandlers_RegisteredGameAssets`: serves `200` for `/games/<slug>/game.js` and `/games/<slug>/theme.css` across all 4 registered plugins using `web.FS`, and `404` for unknown or path-traversal slugs.
 
 ---
@@ -205,4 +206,4 @@ Every section below maps 1-to-1 and in exact order to `m1..m10` in [plan.md](fil
 * **`tests/e2e/games/higherlower_match_test.go`** (`//go:build e2e`)
   * `TestHigherLowerE2E_ShowdownEliminationAndSolo`: Showdown 10 rounds hide Item B value until reveal and apply speed bonus; Elimination handles simultaneous final-round miss gracefully; Mixed mode stays same-deck per pair; Solo Endless records chain as `best_score` without incrementing `wins`/`current_streak`.
 * **`tests/e2e/ui/README.md`**
-  * Documents optional Playwright/browser smoke verification matrix for `375x667` mobile (soft keyboard open, `100dvh`, `>= 44px` tap targets, Wordle touch keyboard, bottom-sheet drawers) and `1440x900` desktop (live sidebars, arrow keys, colorblind palette toggle, `prefers-reduced-motion`).
+  * Documents manual browser smoke verification matrix for `375x667` mobile (soft keyboard open, `100dvh`, `>= 44px` tap targets, Wordle touch keyboard, bottom-sheet drawers) and `1440x900` desktop (live sidebars, arrow keys, `prefers-reduced-motion`).

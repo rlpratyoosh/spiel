@@ -210,7 +210,7 @@ export default {
 
 
 * **Rate Limiting & Resource Caps:**
-* Bounded per-IP token bucket on `POST /api/auth/login` (5 req/min, burst 10), capped at `10,000` tracked IPs with idle eviction after `10m`; if full with no idle entries to drop, evict the least-recently-seen entry (LRU). Exceeding the limit returns `429 Too Many Requests` with error code `rate_limited` (and optional `Retry-After` header).
+* Bounded per-IP token bucket on `POST /api/auth/login` (10 req/min, burst 10), capped at `10,000` tracked IPs with idle eviction after `15m`; if full with no idle entries to drop, evict the least-recently-seen entry (LRU). Exceeding the limit returns `429 Too Many Requests` with error code `rate_limited` (and optional `Retry-After` header).
 * Per-connection WebSocket limits: frames `> 16 KiB` close the connection with `1009 Message Too Big`; message rates `> 20 msgs/sec` drop excess messages with WebSocket `error` (`rate_limited`).
 * Per-user caps: `5` active hosted rooms (`429 Too Many Requests`, `too_many_rooms`), `5` active non-daily solo sessions (`429 Too Many Requests`, `too_many_sessions`, protecting Redis `noeviction` memory), and `3` concurrent WebSocket tabs per room or solo session (a 4th tab is rejected with `429 Too Many Requests` / `too_many_connections`).
 
@@ -441,7 +441,7 @@ When `SPIEL_DATA_DIR` is set, all datasets are loaded exclusively from `SPIEL_DA
 | --- | --- | --- | --- |
 | `POST` | `/api/auth/login` | Public | `{ username, password }` → sets session cookie, returns `{ user }`; rate-limited per IP (`429 rate_limited`, optional `Retry-After`) |
 | `POST` | `/api/auth/logout` | Auth | Revokes session, clears cookie (`204`) |
-| `GET` | `/api/auth/me` | Auth | Returns `{ id, username, display_name, avatar_color, role }` |
+| `GET` | `/api/auth/me` | Auth | Returns `{ user: { id, username, display_name, avatar_color, role } }` |
 | `GET` | `/api/games` | Auth | Lists registered game plugins (`Meta()` + `ConfigSchema()`) |
 | `GET` | `/api/stats/me` | Auth | Per-game personal stats, streaks, daily completion flags, recent matches (`limit`, default `20`, max `50`; never exposes `seed` or Krillion answers) |
 | `GET` | `/api/leaderboard/{slug}` | Auth | Private group leaderboard sorted by raw `best_score DESC, wins DESC, best_streak DESC` (no cross-mode normalization in V1; `404 not_found` for unknown slug; never exposes `seed`) |
@@ -516,10 +516,10 @@ Rather than forcing every game into one flat dashboard skin, Spiel uses a **refi
 | Surface / Game | Visual Identity & Signature Craft |
 | --- | --- |
 | **Spiel Hub & Lobby** | Warm obsidian gallery, tactile game cards with subtle ambient hover gradients, 4-letter monospace room code badge with one-tap copy, sleek live player chips with color rings. |
-| **Krillion** *(Abyssal Descent)* | Inspired by deep-sea atmospheric craft: layered pelagic ocean background that smoothly shifts deeper as your dive score climbs (`#0D3B56` sunlit reef → `#061829` twilight zone → `#03070F` abyssal trench), luminous animated sonar countdown ring, vertical live **Depth Gauge** (`0 m → 7,000 m`), bioluminescent tier badges (`Plankton` muted teal → `One in a Krillion` radiant gold/cyan shimmer). |
-| **Wordle** *(Ink & Press)* | Editorial print-studio minimalism: deep slate or warm linen toggleable board, crisp 3D `rotateX` tile flip reveals with staggered timing, tactile keycap depth, live miniaturized color-tile opponent boards on desktop / swipeable strip on mobile, plus a high-contrast colorblind palette toggle. |
+| **Krillion** *(Abyssal Descent)* | Deep-sea bathymetric theme (`#041322` canvas, pelagic gradient, sonar progress bar, round/attempt feedback, tier badges, collision warnings, and spoiler-free depth standings). |
+| **Wordle** *(Ink & Press)* | Editorial dark slate theme with crisp tile/key states, shake feedback on invalid words, built-in touch keyboard, and live miniaturized color-tile opponent boards. |
 | **Word Bomb** *(Arcade Pyrotechnics)* | Kinetic dark volcanic canvas (`#110F15`), pulsing glowing syllable core wrapped in a smooth SVG countdown fuse ring that shifts amber → crimson with a subtle heartbeat scale below 3 seconds, live keystroke mirror strip, and a glowing 21-letter (configurable to 26) bonus progress ribbon. |
-| **Higher / Lower** *(Editorial Split-Stage)* | Bold split-screen duel (top/bottom on mobile, 50/50 side-by-side on desktop) with distinct duotone category cards, centered circular `VS` badge that morphs into a crisp check/cross on reveal, and smooth rolling odometer numerals when the hidden stat unveils. |
+| **Higher / Lower** *(Editorial Split-Stage)* | Split-screen duel (top/bottom on mobile, 50/50 side-by-side on desktop) with distinct category cards, centered `VS` badge, reveal highlight states, and arrow-key shortcuts. |
 
 * **Motion Respect:** Honors `prefers-reduced-motion` across all game animations and transitions.
 
@@ -567,7 +567,7 @@ volumes:
 
 ```
 
-### Build & Run (Standalone Binary, Go 1.23+)
+### Build & Run (Standalone Binary, Go 1.26+)
 
 ```bash
 docker compose up -d postgres redis

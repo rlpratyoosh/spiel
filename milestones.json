@@ -2,7 +2,7 @@
   "build_cmd": "CGO_ENABLED=0 go build -o /tmp/spiel ./cmd/spiel",
   "lint_cmd": "go vet -tags=\"integration e2e\" ./...",
   "test_compile_cmd": "go test -tags=\"integration e2e\" -run=^$ ./...",
-  "full_test_cmd": "go test -race -tags=\"integration e2e\" ./...",
+  "full_test_cmd": "SPIEL_TEST_REQUIRE_SERVICES=1 go test -race -tags=\"integration e2e\" ./...",
   "milestones": [
     {
       "id": 1,

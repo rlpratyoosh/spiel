@@ -26,8 +26,7 @@ Optional manual or Playwright browser checks to verify responsive layout, access
 | --- | --- | --- |
 | Centered play stage + live sidebars | All 4 games | Active stage stays centered alongside live opponent sidebars (miniature color-only Wordle grids, Krillion depth meters, Word Bomb player ring, Higher/Lower pick indicators). |
 | Keyboard ergonomics | All 4 games | Direct typing works for Wordle, Krillion, and Word Bomb; `Enter` submits; `Esc` closes modals/drawers; `ArrowUp`/`ArrowDown` (or arrow keys) pick Higher/Lower. |
-| Colorblind palette toggle | Wordle | Toggling high-contrast colorblind mode updates tile and keycap colors immediately without reloading or losing board state. |
 | Bespoke theme switching | Hub + all 4 games | Entering each game sets `data-game="<slug>"` and loads `/games/<slug>/theme.css` cleanly (`style-src 'self'` compliant). |
-| Reduced motion (`prefers-reduced-motion: reduce`) | Hub + all 4 games | Emulating reduced motion disables or flattens tile flips, heartbeat fuse scaling, sonar pulse animations, and odometer rolls. |
+| Reduced motion (`prefers-reduced-motion: reduce`) | Hub + all 4 games | Emulating reduced motion disables or flattens tile/pulse/boom animations. |
 | Zero secret disclosure | Krillion (DevTools + WS inspector) | Inspecting DOM nodes, network responses, and WebSocket frames during and after a round shows zero canonical answers, aliases, canonical IDs, or other players' raw inputs. |
 | CSP & zero external fetches | All surfaces | Zero requests leave the configured `SPIEL_BASE_URL` origin; zero inline style or script CSP errors appear in Console. |

@@ -161,3 +161,10 @@
   - No git commit/checkout/reset/branch commands were run, and no long dashes (U+2014 or U+2013) were used in any created file or report.
   - Verified go vet -tags="integration e2e" ./tests/e2e/... ./tests/unit/arch/... ./tests/unit/web/... and go test -race -tags="integration e2e" -run=^$ ./tests/e2e/... ./tests/unit/arch/... ./tests/unit/web/... exited 0 across all 5 packages (api, cli, games, arch, web).
   - Verified go test -race -tags="integration e2e" -v ./tests/e2e/games/... ./tests/unit/arch/... ./tests/unit/web/... exited 1 with clean red failures across all 4 new E2E game tests plus arch and web on the current m0 stubs.
+
+
+## Audit Remediation
+
+- **Role:** test
+- **Summary:** Relaxed `RULES.md` Rule 3 per owner approval to replace upfront `m0`-stub AST/substring checks with real behavioral unit, integration, and E2E tests and remove stale `ErrNotImplemented` references.
+- **Note on Prior Entries:** Earlier `m2`-`m10` entries accurately noted the `go/ast` stub workaround used under the previous create-only rule; those static checks did not execute production code paths (and `Logger: nil` masked the HTTP `501` WS hijack bug).

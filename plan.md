@@ -2,7 +2,7 @@
 
 **Stage:** `planning`
 **Sources of Truth:** [spec.md](file:///home/sp/battlestation/spiel/spec.md), [architecture.md](file:///home/sp/battlestation/spiel/architecture.md)
-**Target Binary:** `CGO_ENABLED=0 go build -o /tmp/spiel ./cmd/spiel` (Go 1.23+, zero Node/bundler dependency)
+**Target Binary:** `CGO_ENABLED=0 go build -o /tmp/spiel ./cmd/spiel` (Go 1.26+, zero Node/bundler dependency)
 
 ---
 
@@ -98,7 +98,7 @@ Implement Argon2id password hashing with concurrency semaphore and dummy-hash ti
 * `internal/auth/avatar.go` (`AvatarColorForUsername` deterministic pick from accessible palette).
 * `internal/auth/password.go` (Argon2id `32 MiB`, `iterations=3`, `parallelism=1`, 16-byte salt, 32-byte key; 2-slot semaphore with `250ms` acquire timeout returning `503 auth_busy` + `Retry-After: 1`; `8..128` byte bounds on set, instant `401` reject above 128 bytes on login; precomputed dummy hash via `VerifyDummy`).
 * `internal/auth/session.go` (`spiel_session` cookie constant, 32-byte `crypto/rand` base64url token, SHA-256 token hashing).
-* `internal/auth/ratelimit.go` (`IPRateLimiter` token bucket `5 req/min`, burst `10`, capped at `10,000` IPs with `10m` idle eviction and LRU eviction when full).
+* `internal/auth/ratelimit.go` (`IPRateLimiter` token bucket `10 req/min`, burst `10`, capped at `10,000` IPs with `15m` idle eviction and LRU eviction when full).
 * `internal/auth/service.go` (`Login`, `Logout`, `ValidateSession`, `ValidateSessionByHash`, `CleanupExpiredSessions`, `SetSessionCookie`, `ClearSessionCookie`, `AddUser`, `SetPassword`, `DeleteUser`, `ListUsers`; publishes `passwd` and `delete` revocations to `spiel:auth:revocations` when Redis Pub/Sub is configured).
 * `internal/auth/revocation.go` (`RevocationHandler` interface, `SessionRef`, `Revalidator` subscribing to `spiel:auth:revocations` and polling PostgreSQL every `30s` with `expires_at > NOW()`).
 * `internal/cli/cli.go` (subcommand dispatch for `user` and placeholder `serve` completed in `m7`) and `internal/cli/user.go` (`add`, `passwd`, `delete`, `list`; enforces `term.IsTerminal` + `term.ReadPassword`, fails fast non-zero on non-TTY stdin, validates `display_name` `1..64` UTF-8 chars and password `8..128` UTF-8 bytes).
@@ -176,13 +176,13 @@ Implement the `wordbomb` and `higherlower` backend plugins and register all four
 ### Deliverables
 
 * `internal/games/wordbomb/`:
-  * `config.go` (`lives` default `3` `1..3`, `initial_fuse_ms` default `10000` `6000..15000`, `difficulty` `easy|normal|hard`, `alphabet_mode` `21|26`)
+  * `config.go` (`starting_lives` default `3` `1..3`, `initial_fuse_ms` default `10000` `6000..15000`, `difficulty` `easy|normal|hard`, `alphabet_mode` `21|26`)
   * `index.go` (`BuildFragmentIndex` read-only 2- and 3-letter substring index, `PickFragment` with `minCandidates -> 5 -> 1 -> exhausted` fallback)
   * `state.go` (serializable state with PCG state, turn order, `turn_index`, active fragment, fuse deadline, burned word set, per-player lives, letter checklist, accepted words, `current_word_streak`, `best_word_streak`, elimination order, `forfeited`, typing throttle timestamp)
   * `view.go` (active turn, fragment, fuse deadline, lives, checklist, burned/recent accepted words, elimination state)
   * `plugin.go` (`New(ds)`, `SupportsDaily: false`, `SoloHasWinCondition: false`, fuse decay `max(3500, initial_fuse_ms - turn_index * 250)`, `typing` action capped at 64 ASCII chars throttled ~10 Hz returning `SkipCheckpoint: true` without mutating durable state, `submit_word` accepting exact fragment only if valid unused word, bonus life checklist reset even at max lives `3`, dictionary exhaustion ending match with tied rank-1 survivors, `MergeExtraStats` updating `extra.best_word_streak = max(...)`, snapshot determinism)
 * `internal/games/higherlower/`:
-  * `config.go` (`deck_id` `"mixed"` or specific deck ID, `mp_mode` `"showdown"|"elimination"`, `round_ms` default `10000` `5000..20000`)
+  * `config.go` (`deck` `"mixed"` or specific deck ID, `variant` `"showdown"|"elimination"`, `round_ms` default `10000` `5000..20000`)
   * `state.go` (serializable state with PCG state, deck cursors/reshuffle state excluding immediately preceding item(s), current pair `(A, B)`, phase `playing|reveal|finished`, round index, per-player picks/elapsed/score/eliminated/`rounds_survived`/`forfeited`)
   * `view.go` (hides Item B numeric `value` during `playing`; reveals in `reveal`/end; hides unrevealed opponent picks until reveal)
   * `plugin.go` (`New(ds)`, `SupportsDaily: false`, `SoloHasWinCondition: false`, mandatory same-deck pairing in `Mixed`, single-deck Solo Endless chains `B -> A`, independent pairs in Mixed/Showdown/Elimination, exact ties count as correct, `elapsed_ms > round_ms` rejected as timeout `0` pts, speed formula `100 + floor(50 * max(0, round_ms - elapsed_ms) / round_ms)`, Showdown 10 rounds + tie-breaks, Elimination sudden-death when all miss + `rounds_survived` & `score` scaling, `3s` MP / `1.5s` Solo reveal + `next_round`, `MergeExtraStats` returning `existing`, snapshot determinism)
@@ -281,10 +281,10 @@ Implement all four self-contained frontend game plugins and bespoke atmospheric 
 ### Deliverables
 
 * `web/embed.go` updated to include `games/*`.
-* `web/games/wordle/game.js` & `web/games/wordle/theme.css` (Ink & Press: deep slate / warm linen toggle, colorblind palette toggle, 3D `rotateX` staggered tile flips, built-in touch keyboard suppressing OS keyboard on mobile, miniature color-only opponent boards, `prefers-reduced-motion`).
-* `web/games/krillion/game.js` & `web/games/krillion/theme.css` (Abyssal Descent: pelagic depth background transitions via CSS classes/data attributes, sonar countdown ring via SVG attributes, vertical `0 m -> 7,000 m` depth gauge, bioluminescent tier badges, autofocused native input, never renders any unrevealed or other-player answers, `prefers-reduced-motion`).
-* `web/games/wordbomb/game.js` & `web/games/wordbomb/theme.css` (Arcade Pyrotechnics: `#110F15` canvas, pulsing syllable core, SVG fuse ring shifting amber -> crimson with heartbeat below 3s, live keystroke mirror strip, 21/26-letter bonus progress ribbon, `prefers-reduced-motion`).
-* `web/games/higherlower/game.js` & `web/games/higherlower/theme.css` (Editorial Split-Stage: stacked mobile / 50-50 desktop duotone duel cards, `VS` badge morphing to check/cross on reveal, rolling odometer numerals on reveal, arrow-key shortcuts, `prefers-reduced-motion`).
+* `web/games/wordle/game.js` & `web/games/wordle/theme.css` (Ink & Press: deep slate board, tile/key state feedback, shake animation on invalid words, built-in touch keyboard suppressing OS keyboard on mobile, miniature color-only opponent boards, `prefers-reduced-motion`).
+* `web/games/krillion/game.js` & `web/games/krillion/theme.css` (Abyssal Descent: deep-sea bathymetric theme, countdown progress bar, round/attempt feedback, tier/collision reveal badges, autofocused native input, never renders any unrevealed or other-player answers, `prefers-reduced-motion`).
+* `web/games/wordbomb/game.js` & `web/games/wordbomb/theme.css` (Arcade Pyrotechnics: dark canvas, pulsing syllable core, progress fuse bar shifting urgent below 3s, live keystroke mirror strip, 21/26-letter bonus checklist, `prefers-reduced-motion`).
+* `web/games/higherlower/game.js` & `web/games/higherlower/theme.css` (Editorial Split-Stage: stacked mobile / 50-50 desktop comparison cards, `VS` badge, reveal highlights, arrow-key shortcuts, `prefers-reduced-motion`).
 * Extend `tests/unit/web/security_test.go` to verify all 4 game plugins are embedded in `web.FS`, export `default` with matching `slug`/`themeClass`/`mount`, honor `prefers-reduced-motion`, and pass full XSS/CSP checks.
 * Extend `tests/unit/api/middleware_test.go` (or static handler subtests) to verify `/games/<slug>/game.js` and `/games/<slug>/theme.css` return `200` with `web.FS` for all 4 registered slugs and `404` for unknown/traversal slugs.
 
@@ -306,7 +306,7 @@ Complete end-to-end verification of all four launch games over real HTTP, WebSoc
 * `tests/e2e/games/wordle_race_test.go` (multiplayer race proving opponent WS payloads contain only tile colors never letters, unrevealed target word stays hidden, finished player sees target while active opponent does not, exact scoring, solo replay non-repetition via `SeenIDs`, and daily lock).
 * `tests/e2e/games/wordbomb_match_test.go` (multiplayer turn order, live `typing` ephemeral delivery without incrementing durable `seq`, burned words, fuse timeout life deduction, checklist bonus life + reset at max lives, Solo Survival endless `HasWinCondition == false` + `extra.best_word_streak`).
 * `tests/e2e/games/higherlower_match_test.go` (Showdown 10 rounds + speed scoring + Item B value hidden until reveal, Elimination sudden-death when all miss, Mixed same-deck pairing, Solo Endless chaining + `HasWinCondition == false`).
-* `tests/e2e/ui/README.md` (manual and optional Playwright smoke-check checklist covering `375x667` mobile with soft keyboard open and `1440x900` desktop across login, hub, lobby, all 4 games, stats, leaderboard, and colorblind/reduced-motion modes).
+* `tests/e2e/ui/README.md` (manual smoke-check checklist covering `375x667` mobile with soft keyboard open and `1440x900` desktop across login, hub, lobby, all 4 games, stats, leaderboard, and reduced-motion mode).
 
 ### Acceptance Criteria
 

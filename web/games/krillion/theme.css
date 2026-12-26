@@ -1,3 +1,12 @@
-:root[data-game="krillion"] {
+:root[data-game="krillion"],
+.theme-krillion {
   --game-accent: #38bdf8;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .theme-krillion,
+  .theme-krillion * {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
 }

@@ -1,3 +1,12 @@
-:root[data-game="wordle"] {
+:root[data-game="wordle"],
+.theme-wordle {
   --game-accent: #538d4e;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .theme-wordle,
+  .theme-wordle * {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
 }

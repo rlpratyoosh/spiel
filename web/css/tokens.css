@@ -1,0 +1,67 @@
+:root {
+  color-scheme: dark;
+
+  --bg-canvas: #0b1120;
+  --bg-surface: #111827;
+  --bg-elevated: #1e293b;
+  --bg-hover: #273449;
+  --bg-glass: rgba(15, 23, 42, 0.86);
+
+  --border-subtle: rgba(148, 163, 184, 0.16);
+  --border-strong: rgba(148, 163, 184, 0.3);
+
+  --text-primary: #f8fafc;
+  --text-secondary: #cbd5e1;
+  --text-muted: #94a3b8;
+  --text-inverse: #0f172a;
+
+  --accent-primary: #38bdf8;
+  --accent-primary-hover: #7dd3fc;
+  --accent-secondary: #a78bfa;
+  --accent-success: #22c55e;
+  --accent-warning: #f59e0b;
+  --accent-danger: #ef4444;
+  --game-accent: var(--accent-primary);
+
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 18px;
+  --radius-pill: 999px;
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+
+  --font-sans: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+
+  --tap-target: 44px;
+  --topbar-height: 60px;
+  --max-width: 1120px;
+
+  --shadow-sm: 0 2px 8px rgba(2, 6, 23, 0.32);
+  --shadow-md: 0 12px 30px rgba(2, 6, 23, 0.48);
+  --shadow-lg: 0 24px 60px rgba(2, 6, 23, 0.65);
+
+  --transition-fast: 140ms ease;
+  --transition-base: 220ms ease;
+}
+
+[data-avatar-color="#2563eb"] { --avatar-bg: #2563eb; }
+[data-avatar-color="#0d9488"] { --avatar-bg: #0d9488; }
+[data-avatar-color="#16a34a"] { --avatar-bg: #16a34a; }
+[data-avatar-color="#ca8a04"] { --avatar-bg: #ca8a04; }
+[data-avatar-color="#ea580c"] { --avatar-bg: #ea580c; }
+[data-avatar-color="#dc2626"] { --avatar-bg: #dc2626; }
+[data-avatar-color="#9333ea"] { --avatar-bg: #9333ea; }
+[data-avatar-color="#db2777"] { --avatar-bg: #db2777; }
+
+[data-game="wordle"] { --game-accent: #538d4e; }
+[data-game="krillion"] { --game-accent: #38bdf8; }
+[data-game="wordbomb"] { --game-accent: #f97316; }
+[data-game="higherlower"] { --game-accent: #a78bfa; }

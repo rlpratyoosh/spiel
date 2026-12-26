@@ -1,6 +1,13 @@
 export default {
-  mount() {},
-  update() {},
-  event() {},
-  unmount() {},
+  slug: "higherlower",
+  themeClass: "theme-higherlower",
+  mount(containerEl, ctx) {
+    void containerEl;
+    void ctx;
+    return {
+      update() {},
+      event() {},
+      unmount() {},
+    };
+  },
 };

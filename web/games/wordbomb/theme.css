@@ -1,3 +1,12 @@
-:root[data-game="wordbomb"] {
+:root[data-game="wordbomb"],
+.theme-wordbomb {
   --game-accent: #f97316;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .theme-wordbomb,
+  .theme-wordbomb * {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
 }

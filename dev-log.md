@@ -208,3 +208,46 @@
   - Static asset handler never falls back to index.html for /api/*, /ws, or /games/*; /games/{slug}/{file} validates slug against game.Registry and allows only game.js and theme.css with explicit Content-Type headers.
   - internal/cli/serve.go follows the exact boot order (config, postgres open+migrate, redis open+ping, datasets, game registry RegisterAll, auth, stats, hub+room manager+recover, revalidator, api+http server) and graceful shutdown (stop accepting, shutdown room manager, close WS 1001 Going Away, stop revalidator, drain pools).
   - Verification passed: CGO_ENABLED=0 go build -o /tmp/spiel ./cmd/spiel, go vet -tags="integration e2e" ./..., and go test -race -tags=e2e ./tests/unit/ws/... ./tests/unit/api/... ./tests/e2e/api/... ./tests/unit/arch/....
+
+## m8: Embedded platform shell UI and hub components
+
+- **Role:** dev
+- **Summary:** Implemented milestone m8 embedded platform shell UI, core ES modules, hub/lobby/stats/leaderboard/scoreboard components, and CSP-safe stylesheets under web/, updated web/embed.go to embed all shell and game plugin assets, and updated the four web/games/<slug>/ stubs to satisfy TestWebPlugins_AllFourEmbeddedAndValid. Build (CGO_ENABLED=0 go build), go vet, and go test -race ./tests/unit/web/... all pass with zero violations.
+- **Key Files:**
+  - `web/embed.go`: Embeds index.html, favicon.svg, css/*, js/*, js/components/*, and games/* into web.FS.
+  - `web/index.html`: Semantic HTML5 SPA entry point with mobile viewport, favicon, local stylesheets, and module script entry without inline scripts or styles.
+  - `web/favicon.svg`: Self-contained SVG brand icon for spiel.
+  - `web/css/tokens.css`: Design tokens, avatar palette attribute mappings matching internal/auth/avatar.go, and game accent variables.
+  - `web/css/base.css`: Core layout with 100dvh viewport sizing, 44px minimum touch targets, topbar navigation, login view, toast styles, and prefers-reduced-motion resets.
+  - `web/css/hub.css`: Responsive styling for game hub cards, room creation/join controls, personal stats grid, leaderboard tables, and tabs.
+  - `web/css/lobby.css`: Styling for room lobby, game picker, schema-driven config form, player roster, playing stage, match summary, and mobile bottom-sheet scoreboard.
+  - `web/js/dom.js`: Safe DOM helpers (el, clear, setText, avatarBadge) that avoid unsafe HTML sinks and ignore inline style attributes.
+  - `web/js/api.js`: HTTP API client sending X-Requested-With: spiel for auth, games, stats, leaderboards, rooms, and solo endpoints.
+  - `web/js/ws.js`: SpielSocket WebSocket client with seq tracking, ping/pong clock-offset sync, exponential backoff reconnect, and force-close handling.
+  - `web/js/audio.js`: Zero-asset Web Audio API synthesizer for UI cues with persistent localStorage mute toggle.
+  - `web/js/game_host.js`: Dynamic ES module game plugin loader attaching /games/<slug>/theme.css, setting data-game, and managing update/event/unmount lifecycle.
+  - `web/js/router.js`: History API SPA router handling /, /login, /room/:code, /solo/:sessionId, /stats, and /leaderboard/:slug.
+  - `web/js/store.js`: Minimal pub/sub client state store for user, games, room, gameState, and mute preference.
+  - `web/js/main.js`: App bootstrap, auth session check, top navigation bar, route dispatching, and cleanup management.
+  - `web/js/components/login.js`: Login form view calling POST /api/auth/login with error display and loading state.
+  - `web/js/components/hub.js`: Main games hub with room creation, 4-character room code join form, and solo/daily/leaderboard game cards.
+  - `web/js/components/lobby.js`: Multiplayer room and solo session controller wiring SpielSocket, game picker, config form, ready/kick/start controls, dynamic game host, scoreboard, and match summary.
+  - `web/js/components/config_form.js`: Schema-driven match configuration form rendering int/number, bool, and select fields.
+  - `web/js/components/scoreboard.js`: Live session scoreboard that adapts into a slide-up bottom sheet on mobile viewports.
+  - `web/js/components/stats.js`: Personal statistics view rendering per-game metrics, daily status badges, and recent matches table.
+  - `web/js/components/leaderboard.js`: Tabbed per-game leaderboard table highlighting the current user.
+  - `web/js/components/toast.js`: Accessible auto-dismissing toast notification helper.
+  - `web/games/wordle/game.js`: Updated stub declaring slug, themeClass, and mount returning { update, event, unmount }.
+  - `web/games/wordle/theme.css`: Updated stub scoping styles to data-game and .theme-wordle with prefers-reduced-motion.
+  - `web/games/krillion/game.js`: Updated stub declaring slug, themeClass, and mount returning { update, event, unmount }.
+  - `web/games/krillion/theme.css`: Updated stub scoping styles to data-game and .theme-krillion with prefers-reduced-motion.
+  - `web/games/wordbomb/game.js`: Updated stub declaring slug, themeClass, and mount returning { update, event, unmount }.
+  - `web/games/wordbomb/theme.css`: Updated stub scoping styles to data-game and .theme-wordbomb with prefers-reduced-motion.
+  - `web/games/higherlower/game.js`: Updated stub declaring slug, themeClass, and mount returning { update, event, unmount }.
+  - `web/games/higherlower/theme.css`: Updated stub scoping styles to data-game and .theme-higherlower with prefers-reduced-motion.
+- **Contracts & Decisions:**
+  - All DOM construction in web/js/ uses safe createElement/textContent helpers (web/js/dom.js) with zero unsafe HTML sinks, zero inline script bodies, zero inline style attributes or style tags, and zero external HTTP/HTTPS asset URLs.
+  - Avatar badge colors from internal/auth/avatar.go are mapped via data-avatar-color CSS selectors in web/css/tokens.css to comply with style-src 'self'.
+  - All API calls go through web/js/api.js and always attach X-Requested-With: spiel and same-origin credentials.
+  - SpielSocket handles room.snapshot seq ordering, ping/pong server clock-offset calculation, exponential backoff reconnection, and force-close codes 4001/4003.
+  - web/embed.go includes games/* and the four web/games/<slug>/ stubs were updated minimally with slug, themeClass, mount lifecycle hooks, and prefers-reduced-motion CSS so go test -race ./tests/unit/web/... passes ahead of full m9 plugin implementations.

@@ -1,6 +1,13 @@
 export default {
-  mount() {},
-  update() {},
-  event() {},
-  unmount() {},
+  slug: "krillion",
+  themeClass: "theme-krillion",
+  mount(containerEl, ctx) {
+    void containerEl;
+    void ctx;
+    return {
+      update() {},
+      event() {},
+      unmount() {},
+    };
+  },
 };

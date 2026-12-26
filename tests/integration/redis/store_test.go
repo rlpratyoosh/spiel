@@ -33,9 +33,6 @@ func openTestRedis(t *testing.T) *redisstore.Client {
 
 	client, err := redisstore.Open(ctx, testRedisURL())
 	if err != nil {
-		if errors.Is(err, redisstore.ErrNotImplemented) {
-			t.Fatalf("redisstore.Open is not implemented: %v", err)
-		}
 		if os.Getenv("SPIEL_TEST_REQUIRE_SERVICES") == "1" {
 			t.Fatalf("failed to connect to redis: %v", err)
 		}
@@ -43,9 +40,6 @@ func openTestRedis(t *testing.T) *redisstore.Client {
 	}
 	if err := client.Ping(ctx); err != nil {
 		_ = client.Close()
-		if errors.Is(err, redisstore.ErrNotImplemented) {
-			t.Fatalf("redisstore.Ping is not implemented: %v", err)
-		}
 		if os.Getenv("SPIEL_TEST_REQUIRE_SERVICES") == "1" {
 			t.Fatalf("failed to ping redis: %v", err)
 		}
@@ -170,5 +164,73 @@ func TestPubSub_EnvelopeAndRevocation(t *testing.T) {
 		}
 	case <-ctx.Done():
 		t.Fatal("timed out waiting for revocation event")
+	}
+}
+
+func TestRoomStore_TryCreateAndCheckpoint(t *testing.T) {
+	client := openTestRedis(t)
+	ctx := context.Background()
+	store := redisstore.NewRoomStore(client, 5*time.Minute)
+	code := "TEST"
+	defer func() { _ = store.DeleteRoom(ctx, code) }()
+
+	rec := redisstore.RoomRecord{
+		Code:          code,
+		HostID:        uuid.New(),
+		Status:        redisstore.RoomStatusLobby,
+		GameConfig:    json.RawMessage(`{}`),
+		SessionScores: map[uuid.UUID]int{},
+		NextJoinSeq:   1,
+		Seq:           1,
+		CreatedAt:     time.Now().UTC(),
+	}
+	created, err := store.TryCreateRoom(ctx, rec)
+	if err != nil || !created {
+		t.Fatalf("first TryCreateRoom = (%v, %v), want (true, nil)", created, err)
+	}
+	createdAgain, err := store.TryCreateRoom(ctx, rec)
+	if err != nil || createdAgain {
+		t.Fatalf("duplicate TryCreateRoom = (%v, %v), want (false, nil)", createdAgain, err)
+	}
+
+	rec.Seq = 2
+	if err := store.SaveCheckpoint(ctx, rec, map[uuid.UUID]redisstore.PlayerSeat{}, []byte(`{"ok":true}`)); err != nil {
+		t.Fatalf("SaveCheckpoint: %v", err)
+	}
+	loaded, err := store.LoadRoom(ctx, code)
+	if err != nil || loaded.Seq != 2 {
+		t.Fatalf("LoadRoom = (%+v, %v), want Seq=2", loaded, err)
+	}
+}
+
+func TestSoloStore_ExistsBoth(t *testing.T) {
+	client := openTestRedis(t)
+	ctx := context.Background()
+	store := redisstore.NewSoloStore(client, 5*time.Minute)
+	id := uuid.New()
+	defer func() { _ = store.Delete(ctx, id) }()
+
+	exists, err := store.ExistsBoth(ctx, id)
+	if err != nil || exists {
+		t.Fatalf("ExistsBoth before create = (%v, %v), want (false, nil)", exists, err)
+	}
+
+	rec := redisstore.SoloRecord{
+		SessionID: id,
+		UserID:    uuid.New(),
+		GameSlug:  "dummy",
+		Mode:      "daily",
+		Status:    redisstore.RoomStatusPlaying,
+		Config:    json.RawMessage(`{}`),
+		Seq:       1,
+		CreatedAt: time.Now().UTC(),
+		UpdatedAt: time.Now().UTC(),
+	}
+	if err := store.Create(ctx, rec, []byte(`{"state":1}`)); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	exists, err = store.ExistsBoth(ctx, id)
+	if err != nil || !exists {
+		t.Fatalf("ExistsBoth after create = (%v, %v), want (true, nil)", exists, err)
 	}
 }

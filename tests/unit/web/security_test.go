@@ -72,6 +72,10 @@ func TestWebSecurity_NoUnsafeDOMSinks(t *testing.T) {
 		{name: "outerHTML", re: regexp.MustCompile(`\bouterHTML\b`)},
 		{name: "insertAdjacentHTML", re: regexp.MustCompile(`\binsertAdjacentHTML\b`)},
 		{name: "document.write", re: regexp.MustCompile(`\bdocument\.write\b`)},
+		{name: "eval", re: regexp.MustCompile(`\beval\s*\(`)},
+		{name: "new Function", re: regexp.MustCompile(`\bnew\s+Function\b`)},
+		{name: ".style.", re: regexp.MustCompile(`\.style\s*\.`)},
+		{name: "cssText", re: regexp.MustCompile(`\bcssText\b`)},
 	}
 	inlineScriptRe := regexp.MustCompile(`(?is)<script\b[^>]*>(.*?)</script>`)
 

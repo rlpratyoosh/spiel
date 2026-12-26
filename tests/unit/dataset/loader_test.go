@@ -2,7 +2,6 @@ package dataset_test
 
 import (
 	"encoding/json"
-	"errors"
 	"io/fs"
 	"math"
 	"os"
@@ -12,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"spiel/data"
 	"spiel/internal/dataset"
 )
 
@@ -127,9 +127,6 @@ func assertValidationError(t *testing.T, err error, context string) {
 	t.Helper()
 	if err == nil {
 		t.Fatalf("%s: expected error, got nil", context)
-	}
-	if errors.Is(err, dataset.ErrNotImplemented) {
-		t.Fatalf("%s: dataset.LoadAll returned ErrNotImplemented", context)
 	}
 }
 
@@ -336,9 +333,9 @@ func TestLoadAll_EmbeddedBundle(t *testing.T) {
 		t.Fatal("data/embed.go must contain a //go:embed directive")
 	}
 
-	bundle, err := dataset.LoadAll("", os.DirFS(dir))
+	bundle, err := dataset.LoadAll("", data.FS)
 	if err != nil {
-		t.Fatalf("dataset.LoadAll on data/ failed: %v", err)
+		t.Fatalf("dataset.LoadAll on data.FS failed: %v", err)
 	}
 	assertValidBundle(t, bundle)
 	assertRawDatasetDirSchemas(t, dir)

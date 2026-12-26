@@ -1,78 +1,65 @@
 package auth_test
 
 import (
-	"go/ast"
-	"go/token"
-	"strings"
 	"testing"
+	"time"
+
+	"net/netip"
+	"spiel/internal/auth"
 )
 
 func TestIPRateLimiter_BurstAndRefill(t *testing.T) {
-	f, src := parseAuthFile(t, "ratelimit.go")
+	lim := auth.NewIPRateLimiter(10, 10, 10000, 15*time.Minute)
+	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	ip := netip.MustParseAddr("192.0.2.1")
 
-	if fn := findFunc(f, "", "NewIPRateLimiter"); fn == nil {
-		t.Fatal("expected internal/auth/ratelimit.go to declare NewIPRateLimiter")
-	}
-	allowFn := findFunc(f, "IPRateLimiter", "Allow")
-	if allowFn == nil {
-		t.Fatal("expected internal/auth/ratelimit.go to declare (*IPRateLimiter).Allow(ip netip.Addr, now time.Time) (bool, time.Duration)")
-	}
-	if allowFn.Type.Params == nil || len(allowFn.Type.Params.List) != 2 {
-		t.Fatal("(*IPRateLimiter).Allow must accept (ip netip.Addr, now time.Time)")
-	}
-	if allowFn.Type.Results == nil || len(allowFn.Type.Results.List) != 2 {
-		t.Fatal("(*IPRateLimiter).Allow must return (bool, time.Duration)")
-	}
-	if !hasImport(f, "net/netip") {
-		t.Error("expected ratelimit.go to import net/netip")
-	}
-	if !hasImport(f, "sync") {
-		t.Error("expected ratelimit.go to import sync for concurrency safety")
-	}
-
-	ast.Inspect(allowFn.Body, func(n ast.Node) bool {
-		sel, ok := n.(*ast.SelectorExpr)
+	for i := range 10 {
+		ok, _ := lim.Allow(ip, base)
 		if !ok {
-			return true
+			t.Fatalf("request %d within burst should be allowed", i+1)
 		}
-		if ident, ok := sel.X.(*ast.Ident); ok && ident.Name == "time" && sel.Sel.Name == "Now" {
-			t.Error("(*IPRateLimiter).Allow must use the passed now time.Time parameter instead of calling time.Now()")
-		}
-		return true
-	})
+	}
 
-	if !strings.Contains(src, "retryAfter") && !strings.Contains(src, "Duration") {
-		t.Error("expected ratelimit.go to compute retryAfter duration")
+	ok, retryAfter := lim.Allow(ip, base)
+	if ok || retryAfter <= 0 {
+		t.Fatalf("11th request = (%v, %v), want (false, >0)", ok, retryAfter)
+	}
+
+	// At 10/min, 1 token refills every 6 seconds.
+	ok, _ = lim.Allow(ip, base.Add(6*time.Second))
+	if !ok {
+		t.Fatal("expected 1 refilled token after 6s at 10/min")
 	}
 }
 
 func TestIPRateLimiter_IdleEvictionAndLRU(t *testing.T) {
-	f, src := parseAuthFile(t, "ratelimit.go")
+	lim := auth.NewIPRateLimiter(10, 10, 2, 15*time.Minute)
+	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	ip1 := netip.MustParseAddr("10.0.0.1")
+	ip2 := netip.MustParseAddr("10.0.0.2")
+	ip3 := netip.MustParseAddr("10.0.0.3")
+	ip9 := netip.MustParseAddr("10.0.0.9")
 
-	var hasStruct bool
-	for _, decl := range f.Decls {
-		gd, ok := decl.(*ast.GenDecl)
-		if !ok || gd.Tok != token.TYPE {
-			continue
-		}
-		for _, spec := range gd.Specs {
-			ts, ok := spec.(*ast.TypeSpec)
-			if ok && ts.Name.Name == "IPRateLimiter" {
-				hasStruct = true
-			}
-		}
+	// Exhaust IP 1, touch IP 2 (so IP 1 is LRU).
+	for range 10 {
+		lim.Allow(ip1, base)
 	}
-	if !hasStruct {
-		t.Fatal("expected internal/auth/ratelimit.go to declare IPRateLimiter struct")
+	lim.Allow(ip2, base.Add(time.Second))
+	// Adding IP 3 at capacity 2 should evict LRU (10.0.0.1).
+	lim.Allow(ip3, base.Add(2*time.Second))
+
+	// 10.0.0.1 was evicted, so it gets a fresh burst.
+	ok, _ := lim.Allow(ip1, base.Add(3*time.Second))
+	if !ok {
+		t.Fatal("expected evicted LRU IP to receive fresh burst")
 	}
 
-	if !strings.Contains(src, "idleTTL") && !strings.Contains(src, "idle") {
-		t.Error("expected IPRateLimiter to track idleTTL for evicting stale IP buckets")
+	// Idle eviction past 15m.
+	for range 10 {
+		lim.Allow(ip9, base.Add(10*time.Second))
 	}
-	if !strings.Contains(src, "maxEntries") {
-		t.Error("expected IPRateLimiter to enforce maxEntries bound")
-	}
-	if !hasImport(f, "container/list") && !strings.Contains(src, "prev") && !strings.Contains(src, "next") {
-		t.Error("expected IPRateLimiter to maintain an LRU eviction structure")
+	ok, _ = lim.Allow(ip9, base.Add(16*time.Minute))
+	if !ok {
+		t.Fatal("expected idle IP past 15m to be evicted and allowed again")
 	}
 }

@@ -1,89 +1,42 @@
 package ws_test
 
 import (
-	"go/ast"
-	"go/parser"
-	"go/token"
-	"os"
-	"path/filepath"
-	"runtime"
-	"strings"
+	"net/url"
 	"testing"
-	"time"
 
 	"spiel/internal/ws"
 )
 
-func wsRepoRoot(t *testing.T) string {
-	t.Helper()
-	_, file, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("failed to locate test file path")
-	}
-	return filepath.Clean(filepath.Join(filepath.Dir(file), "..", "..", ".."))
-}
-
 func TestValidateOrigin(t *testing.T) {
-	if ws.MaxFrameBytes != 16*1024 {
-		t.Fatalf("MaxFrameBytes = %d, want %d", ws.MaxFrameBytes, 16*1024)
-	}
-	if ws.MaxMsgsPerSecond != 20 {
-		t.Fatalf("MaxMsgsPerSecond = %d, want 20", ws.MaxMsgsPerSecond)
-	}
-	if ws.KeepaliveInterval != 25*time.Second {
-		t.Fatalf("KeepaliveInterval = %v, want 25s", ws.KeepaliveInterval)
-	}
-	if ws.MaxTabsPerUserScope != 3 {
-		t.Fatalf("MaxTabsPerUserScope = %d, want 3", ws.MaxTabsPerUserScope)
-	}
-	if ws.CloseSessionRevoked != 4001 {
-		t.Fatalf("CloseSessionRevoked = %d, want 4001", ws.CloseSessionRevoked)
-	}
-	if ws.CloseKicked != 4003 {
-		t.Fatalf("CloseKicked = %d, want 4003", ws.CloseKicked)
+	httpBase, _ := url.Parse("http://localhost:8080")
+	httpsBase, _ := url.Parse("https://spiel.example.com")
+	httpDefaultBase, _ := url.Parse("http://spiel.example.com")
+
+	tests := []struct {
+		name    string
+		base    *url.URL
+		origin  string
+		wantErr bool
+	}{
+		{"exact_match", httpBase, "http://localhost:8080", false},
+		{"case_insensitive_host", httpBase, "HTTP://LocalHost:8080", false},
+		{"https_default_port", httpsBase, "https://spiel.example.com:443", false},
+		{"http_default_port", httpDefaultBase, "http://spiel.example.com:80", false},
+		{"missing", httpBase, "", true},
+		{"null", httpBase, "null", true},
+		{"wrong_scheme", httpBase, "https://localhost:8080", true},
+		{"wrong_port", httpBase, "http://localhost:9090", true},
+		{"wrong_host", httpBase, "http://evil.example.com:8080", true},
+		{"userinfo_present", httpBase, "http://user@localhost:8080", true},
+		{"path_present", httpBase, "http://localhost:8080/evil", true},
 	}
 
-	path := filepath.Join(wsRepoRoot(t), "internal", "ws", "origin.go")
-	srcBytes, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("missing internal/ws/origin.go: %v", err)
-	}
-	src := string(srcBytes)
-
-	fset := token.NewFileSet()
-	f, err := parser.ParseFile(fset, path, srcBytes, 0)
-	if err != nil {
-		t.Fatalf("parse %s: %v", path, err)
-	}
-
-	var foundFunc bool
-	ast.Inspect(f, func(n ast.Node) bool {
-		fn, ok := n.(*ast.FuncDecl)
-		if !ok || fn.Recv != nil || fn.Name.Name != "ValidateOrigin" {
-			return true
-		}
-		foundFunc = true
-		if fn.Type.Params == nil || len(fn.Type.Params.List) != 2 {
-			t.Errorf("ValidateOrigin must accept (originHeader string, baseURL *url.URL)")
-		}
-		if fn.Type.Results == nil || len(fn.Type.Results.List) != 1 {
-			t.Errorf("ValidateOrigin must return a single error")
-		}
-		return false
-	})
-	if !foundFunc {
-		t.Fatalf("internal/ws/origin.go must declare ValidateOrigin")
-	}
-
-	requiredSnippets := []string{
-		"null",
-		"CodeInvalidOrigin",
-		"EffectivePort",
-		"EqualFold",
-	}
-	for _, snippet := range requiredSnippets {
-		if !strings.Contains(src, snippet) {
-			t.Errorf("internal/ws/origin.go missing required check referencing %q", snippet)
-		}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			err := ws.ValidateOrigin(tc.origin, tc.base)
+			if (err != nil) != tc.wantErr {
+				t.Errorf("ValidateOrigin(%q, %q) err = %v, wantErr = %v", tc.origin, tc.base, err, tc.wantErr)
+			}
+		})
 	}
 }

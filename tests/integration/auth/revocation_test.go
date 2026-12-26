@@ -5,7 +5,6 @@ package auth_test
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -48,9 +47,6 @@ func openTestDB(t *testing.T) *pgxpool.Pool {
 
 	pool, err := db.Open(ctx, testDatabaseURL(), 4)
 	if err != nil {
-		if errors.Is(err, db.ErrNotImplemented) {
-			t.Fatalf("db.Open is not implemented: %v", err)
-		}
 		if os.Getenv("SPIEL_TEST_REQUIRE_SERVICES") == "1" {
 			t.Fatalf("failed to connect to postgres: %v", err)
 		}
@@ -71,9 +67,6 @@ func openTestRedis(t *testing.T) *redisstore.Client {
 
 	client, err := redisstore.Open(ctx, testRedisURL())
 	if err != nil {
-		if errors.Is(err, redisstore.ErrNotImplemented) {
-			t.Fatalf("redisstore.Open is not implemented: %v", err)
-		}
 		if os.Getenv("SPIEL_TEST_REQUIRE_SERVICES") == "1" {
 			t.Fatalf("failed to connect to redis: %v", err)
 		}
@@ -81,9 +74,6 @@ func openTestRedis(t *testing.T) *redisstore.Client {
 	}
 	if err := client.Ping(ctx); err != nil {
 		_ = client.Close()
-		if errors.Is(err, redisstore.ErrNotImplemented) {
-			t.Fatalf("redisstore.Ping is not implemented: %v", err)
-		}
 		if os.Getenv("SPIEL_TEST_REQUIRE_SERVICES") == "1" {
 			t.Fatalf("failed to ping redis: %v", err)
 		}

@@ -71,10 +71,14 @@ func TestArch_CoreNeverImportsGames(t *testing.T) {
 func TestArch_CoreHasNoGameSlugLiterals(t *testing.T) {
 	root := repoRoot(t)
 	checkedPkgs := []string{
+		"internal/game",
 		"internal/room",
 		"internal/ws",
 		"internal/api",
 		"internal/stats",
+		"internal/auth",
+		"internal/db",
+		"internal/redisstore",
 	}
 	forbidden := map[string]bool{
 		"wordle":      true,

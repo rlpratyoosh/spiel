@@ -1,239 +1,125 @@
 package wordle_test
 
 import (
-	"go/ast"
-	"go/token"
-	"os"
-	"path/filepath"
+	"encoding/json"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	"spiel/internal/dataset"
+	"spiel/internal/game"
+	"spiel/internal/games/wordle"
 )
 
-var wordleRequiredFiles = []string{
-	"config.go",
-	"eval.go",
-	"plugin.go",
-	"state.go",
-	"view.go",
+func testWordleDS() *dataset.WordleData {
+	answers := []string{"apple", "brick", "crane"}
+	valid := map[string]struct{}{
+		"apple": {}, "brick": {}, "crane": {}, "slate": {}, "wrong": {},
+	}
+	return &dataset.WordleData{Answers: answers, ValidGuesses: valid}
 }
 
-var wordlePluginMethods = []string{
-	"Meta",
-	"ConfigSchema",
-	"ValidateConfig",
-	"NewMatch",
-	"HandleAction",
-	"OnTick",
-	"NextTickAt",
-	"OnPlayerDisconnect",
-	"OnPlayerReconnect",
-	"ViewForPlayer",
-	"MatchResult",
-	"MergeExtraStats",
-	"MarshalState",
-	"UnmarshalState",
-}
+func TestWordlePlugin_DailyDeterminismAndSoloReplay(t *testing.T) {
+	p := wordle.New(testWordleDS())
+	u := uuid.New()
+	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
 
-var forbiddenCoreImports = []string{
-	"spiel/internal/api",
-	"spiel/internal/ws",
-	"spiel/internal/room",
-	"spiel/internal/stats",
-	"spiel/internal/auth",
-	"spiel/internal/db",
-	"spiel/internal/redisstore",
-	"spiel/internal/games/krillion",
-	"spiel/internal/games/wordbomb",
-	"spiel/internal/games/higherlower",
-}
-
-func parseAllWordleFiles(t *testing.T) (map[string]*ast.File, string) {
-	t.Helper()
-	files := make(map[string]*ast.File, len(wordleRequiredFiles))
-	var combined strings.Builder
-	for _, name := range wordleRequiredFiles {
-		f, src := parseWordleFile(t, name)
-		files[name] = f
-		combined.WriteString(src)
-		combined.WriteByte('\n')
-		for _, bad := range forbiddenCoreImports {
-			if hasImport(f, bad) {
-				t.Fatalf("internal/games/wordle/%s must not import %s", name, bad)
-			}
-		}
-	}
-	return files, combined.String()
-}
-
-func findFuncInFiles(files map[string]*ast.File, receiverType, name string) *ast.FuncDecl {
-	for _, f := range files {
-		if fn := findFunc(f, receiverType, name); fn != nil {
-			return fn
-		}
-	}
-	return nil
-}
-
-func jsonTagName(field *ast.Field) string {
-	if field.Tag == nil {
-		return ""
-	}
-	raw := strings.Trim(field.Tag.Value, "`")
-	idx := strings.Index(raw, `json:"`)
-	if idx < 0 {
-		return ""
-	}
-	rest := raw[idx+len(`json:"`):]
-	end := strings.IndexByte(rest, '"')
-	if end < 0 {
-		return ""
-	}
-	parts := strings.Split(rest[:end], ",")
-	return parts[0]
-}
-
-func TestWordle_InvalidGuessNoConsume(t *testing.T) {
-	files, combined := parseAllWordleFiles(t)
-
-	if findFuncInFiles(files, "", "New") == nil {
-		t.Fatal("expected internal/games/wordle to declare New(ds *dataset.WordleData) *Plugin")
-	}
-	for _, method := range wordlePluginMethods {
-		if findFuncInFiles(files, "Plugin", method) == nil {
-			t.Errorf("expected (*Plugin).%s to be implemented", method)
-		}
-	}
-
-	if !strings.Contains(combined, "invalid_word") {
-		t.Error("expected Wordle plugin to emit invalid_word event on invalid guesses")
-	}
-	if !strings.Contains(combined, "TargetUserID") {
-		t.Error("expected invalid_word event to set TargetUserID for private delivery")
-	}
-	if !strings.Contains(combined, "ValidGuesses") {
-		t.Error("expected Wordle plugin to validate guesses against dataset.WordleData.ValidGuesses")
-	}
-}
-
-func TestWordle_RevealBoundaryAndOpponentBoards(t *testing.T) {
-	files, _ := parseAllWordleFiles(t)
-	viewFile := files["view.go"]
-
-	viewSrc, err := os.ReadFile(filepath.Join(wordleDir(t), "view.go"))
+	tr1, err := p.NewMatch(game.MatchInitContext{
+		MatchID: uuid.New(), Seed: 42, Mode: game.ModeDaily,
+		Players: []game.MatchPlayer{{UserID: u, DisplayName: "A"}},
+		Config:  json.RawMessage(`{"round_seconds":60}`), Now: now,
+	})
 	if err != nil {
-		t.Fatalf("read view.go: %v", err)
+		t.Fatalf("NewMatch daily 1: %v", err)
 	}
-	src := string(viewSrc)
-
-	if !strings.Contains(src, "uuid.Nil") {
-		t.Error("expected view.go to handle spectator/forfeited viewerID == uuid.Nil")
-	}
-	if !strings.Contains(src, "target_word") {
-		t.Error("expected view.go to define target_word field with reveal boundary")
-	}
-	if !strings.Contains(src, `target_word,omitempty`) {
-		t.Error("expected target_word JSON tag in view.go to use omitempty so active viewers do not receive it")
-	}
-
-	ast.Inspect(viewFile, func(n ast.Node) bool {
-		ts, ok := n.(*ast.TypeSpec)
-		if !ok {
-			return true
-		}
-		nameLower := strings.ToLower(ts.Name.Name)
-		if !strings.Contains(nameLower, "opponent") {
-			return true
-		}
-		st, ok := ts.Type.(*ast.StructType)
-		if !ok {
-			return true
-		}
-		for _, field := range st.Fields.List {
-			tag := strings.ToLower(jsonTagName(field))
-			if tag == "letters" || tag == "word" || tag == "guesses" || tag == "target_word" {
-				t.Errorf("opponent view struct %s must never expose %q field", ts.Name.Name, tag)
-			}
-		}
-		return true
+	tr2, err := p.NewMatch(game.MatchInitContext{
+		MatchID: uuid.New(), Seed: 42, Mode: game.ModeDaily,
+		Players: []game.MatchPlayer{{UserID: u, DisplayName: "A"}},
+		Config:  json.RawMessage(`{}`), Now: now,
 	})
-}
-
-func TestWordle_DailyDeterminismAndSoloReplay(t *testing.T) {
-	files, combined := parseAllWordleFiles(t)
-
-	hasPCG := false
-	for name, f := range files {
-		if hasImport(f, "math/rand/v2") {
-			hasPCG = true
-		}
-		if hasImport(f, "crypto/rand") {
-			t.Errorf("internal/games/wordle/%s must not import crypto/rand; derive randomness solely from ctx.Seed", name)
-		}
+	if err != nil {
+		t.Fatalf("NewMatch daily 2: %v", err)
 	}
-	if !hasPCG {
-		t.Error("expected Wordle plugin to use math/rand/v2 for deterministic PCG seeded from ctx.Seed")
-	}
-	if !strings.Contains(combined, "SeenIDs") {
-		t.Error("expected Wordle plugin to honor MatchInitContext.SeenIDs for solo replay avoidance")
-	}
-	if !strings.Contains(combined, "UsedIDs") {
-		t.Error("expected Wordle plugin to populate MatchResult.UsedIDs for solo replay tracking")
-	}
-	if !strings.Contains(combined, "ModeDaily") || !strings.Contains(combined, "ModeSolo") {
-		t.Error("expected Wordle plugin to handle ModeDaily and ModeSolo")
-	}
-}
-
-func TestWordle_ScoringAndTieBreaks(t *testing.T) {
-	_, combined := parseAllWordleFiles(t)
-
-	if !strings.Contains(combined, "HasWinCondition") {
-		t.Error("expected Wordle plugin to set MatchResult.HasWinCondition")
-	}
-	if !strings.Contains(combined, "100") {
-		t.Error("expected Wordle plugin to score solved runs using (7 - guesses_used) * 100")
-	}
-	if !strings.Contains(combined, "7") {
-		t.Error("expected Wordle plugin scoring formula to reference 7 - guesses_used")
-	}
-	if !strings.Contains(strings.ToLower(combined), "duration") {
-		t.Error("expected Wordle plugin to track solve duration for tie-breaking")
-	}
-}
-
-func TestWordle_SnapshotDeterminism(t *testing.T) {
-	files, combined := parseAllWordleFiles(t)
-
-	if !hasImport(files["state.go"], "encoding/json") && !hasImport(files["plugin.go"], "encoding/json") {
-		t.Error("expected MarshalState/UnmarshalState to serialize match state with encoding/json")
-	}
-	if !strings.Contains(strings.ToLower(combined), "forfeit") {
-		t.Error("expected Wordle state to track per-player forfeited flag")
+	b1, _ := p.MarshalState(tr1.State)
+	b2, _ := p.MarshalState(tr2.State)
+	var s1, s2 wordle.MatchState
+	_ = json.Unmarshal(b1, &s1)
+	_ = json.Unmarshal(b2, &s2)
+	if s1.TargetWord != s2.TargetWord {
+		t.Fatalf("daily targets differ for identical seed: %q vs %q", s1.TargetWord, s2.TargetWord)
 	}
 
-	var hasUint64 bool
-	ast.Inspect(files["state.go"], func(n ast.Node) bool {
-		ident, ok := n.(*ast.Ident)
-		if ok && ident.Name == "uint64" {
-			hasUint64 = true
-		}
-		return true
+	// Solo replay respects SeenIDs and emits UsedIDs.
+	soloTr, err := p.NewMatch(game.MatchInitContext{
+		MatchID: uuid.New(), Seed: 99, Mode: game.ModeSolo,
+		Players: []game.MatchPlayer{{UserID: u, DisplayName: "A"}},
+		SeenIDs: []string{"apple", "brick"}, Now: now,
 	})
-	if !hasUint64 {
-		t.Error("expected state.go to persist math/rand/v2 PCG uint64 state fields")
+	if err != nil {
+		t.Fatalf("NewMatch solo: %v", err)
+	}
+	sb, _ := p.MarshalState(soloTr.State)
+	var ss wordle.MatchState
+	_ = json.Unmarshal(sb, &ss)
+	if ss.TargetWord != "crane" {
+		t.Fatalf("expected SeenIDs to leave only crane, got %q", ss.TargetWord)
+	}
+	// Solve it and check UsedIDs.
+	solvedTr, err := p.HandleAction(soloTr.State, u, game.Action{
+		Type: wordle.ActionGuess, Payload: json.RawMessage(`{"word":"crane"}`),
+	}, now)
+	if err != nil || !solvedTr.Finished {
+		t.Fatalf("expected solved finish, got finished=%v err=%v", solvedTr.Finished, err)
+	}
+	res, ok := p.MatchResult(solvedTr.State)
+	if !ok || len(res.UsedIDs) != 1 || res.UsedIDs[0] != "crane" {
+		t.Fatalf("unexpected MatchResult UsedIDs: %+v", res)
+	}
+	if res.Players[0].Score != 600 {
+		t.Fatalf("expected 1st-guess score 600, got %d", res.Players[0].Score)
+	}
+}
+
+func TestWordlePlugin_PrivacyAndInvalidWord(t *testing.T) {
+	p := wordle.New(testWordleDS())
+	u1, u2 := uuid.New(), uuid.New()
+	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+
+	tr, err := p.NewMatch(game.MatchInitContext{
+		MatchID: uuid.New(), Seed: 7, Mode: game.ModeMultiplayer,
+		Players: []game.MatchPlayer{{UserID: u1, DisplayName: "Alice"}, {UserID: u2, DisplayName: "Bob"}},
+		Config:  json.RawMessage(`{"round_seconds":180}`), Now: now,
+	})
+	if err != nil {
+		t.Fatalf("NewMatch: %v", err)
 	}
 
-	for name, f := range files {
-		ast.Inspect(f, func(n ast.Node) bool {
-			sel, ok := n.(*ast.SelectorExpr)
-			if !ok {
-				return true
-			}
-			if pkg, ok := sel.X.(*ast.Ident); ok && pkg.Name == "time" && sel.Sel.Name == "Now" {
-				t.Errorf("internal/games/wordle/%s must not call time.Now(); use passed now parameter", name)
-			}
-			return true
-		})
+	// Invalid word sends private event without consuming a guess.
+	invTr, err := p.HandleAction(tr.State, u1, game.Action{
+		Type: wordle.ActionGuess, Payload: json.RawMessage(`{"word":"zzzzz"}`),
+	}, now)
+	if err != nil {
+		t.Fatalf("HandleAction invalid: %v", err)
 	}
-	_ = token.STRING
+	if len(invTr.Events) != 1 || invTr.Events[0].Type != wordle.EventInvalidWord || invTr.Events[0].TargetUserID == nil || *invTr.Events[0].TargetUserID != u1 {
+		t.Fatalf("expected private invalid_word event to u1, got %+v", invTr.Events)
+	}
+
+	// Valid guess must not leak letters to opponent or target_word to active/spectator viewers.
+	gTr, err := p.HandleAction(invTr.State, u1, game.Action{
+		Type: wordle.ActionGuess, Payload: json.RawMessage(`{"word":"slate"}`),
+	}, now)
+	if err != nil {
+		t.Fatalf("HandleAction valid: %v", err)
+	}
+	oppView, _ := p.ViewForPlayer(gTr.State, u2)
+	if strings.Contains(string(oppView), "slate") || strings.Contains(string(oppView), "target_word") {
+		t.Fatalf("opponent view leaked guess or target_word: %s", oppView)
+	}
+	specView, _ := p.ViewForPlayer(gTr.State, uuid.Nil)
+	if strings.Contains(string(specView), "target_word") {
+		t.Fatalf("spectator view leaked target_word: %s", specView)
+	}
 }

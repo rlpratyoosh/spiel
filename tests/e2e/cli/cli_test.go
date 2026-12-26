@@ -108,9 +108,6 @@ func TestCLI_UserListAndDelete(t *testing.T) {
 
 	pool, err := db.Open(ctx, dsn, 2)
 	if err != nil {
-		if errors.Is(err, db.ErrNotImplemented) {
-			t.Fatalf("db.Open is not implemented: %v", err)
-		}
 		if os.Getenv("SPIEL_TEST_REQUIRE_SERVICES") == "1" {
 			t.Fatalf("failed to connect to postgres: %v", err)
 		}

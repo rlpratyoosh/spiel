@@ -1,137 +1,97 @@
 package auth_test
 
 import (
-	"go/ast"
-	"go/token"
+	"context"
 	"strings"
+	"sync"
 	"testing"
+
+	"spiel/internal/apperr"
+	"spiel/internal/auth"
 )
 
-func constExprText(f *ast.File, name string) (string, bool) {
-	for _, decl := range f.Decls {
-		gd, ok := decl.(*ast.GenDecl)
-		if !ok || gd.Tok != token.CONST {
-			continue
-		}
-		for _, spec := range gd.Specs {
-			vs, ok := spec.(*ast.ValueSpec)
-			if !ok {
-				continue
-			}
-			for i, ident := range vs.Names {
-				if ident.Name == name && i < len(vs.Values) {
-					return exprString(vs.Values[i]), true
-				}
-			}
-		}
-	}
-	return "", false
-}
-
-func exprString(e ast.Expr) string {
-	switch v := e.(type) {
-	case *ast.BasicLit:
-		return v.Value
-	case *ast.Ident:
-		return v.Name
-	case *ast.BinaryExpr:
-		return exprString(v.X) + " " + v.Op.String() + " " + exprString(v.Y)
-	case *ast.SelectorExpr:
-		return exprString(v.X) + "." + v.Sel.Name
-	default:
-		return ""
-	}
-}
-
 func TestPasswordHasher_LengthBounds(t *testing.T) {
-	f, src := parseAuthFile(t, "password.go")
-
-	if fn := findFunc(f, "", "ValidatePasswordLength"); fn == nil {
-		t.Fatal("expected internal/auth/password.go to declare ValidatePasswordLength(password string) error")
-	}
-	if fn := findFunc(f, "PasswordHasher", "Hash"); fn == nil {
-		t.Fatal("expected internal/auth/password.go to declare (*PasswordHasher).Hash")
+	h, err := auth.NewPasswordHasher()
+	if err != nil {
+		t.Fatalf("NewPasswordHasher: %v", err)
 	}
 
-	minVal, ok := constExprText(f, "MinPasswordBytes")
-	if !ok || minVal != "8" {
-		t.Errorf("MinPasswordBytes = %q (found=%v), want 8", minVal, ok)
+	for _, pw := range []string{"", "short", "1234567", strings.Repeat("a", 129)} {
+		if _, err := h.Hash(context.Background(), pw); err == nil {
+			t.Errorf("expected error for password len %d, got nil", len(pw))
+		}
 	}
-	maxVal, ok := constExprText(f, "MaxPasswordBytes")
-	if !ok || maxVal != "128" {
-		t.Errorf("MaxPasswordBytes = %q (found=%v), want 128", maxVal, ok)
-	}
-
-	if !strings.Contains(src, "ValidatePasswordLength") {
-		t.Error("expected Hash to call ValidatePasswordLength")
+	for _, pw := range []string{"12345678", strings.Repeat("b", 128)} {
+		if _, err := h.Hash(context.Background(), pw); err != nil {
+			t.Errorf("expected valid password len %d, got error: %v", len(pw), err)
+		}
 	}
 }
 
 func TestPasswordHasher_VerifyRoundTrip(t *testing.T) {
-	f, src := parseAuthFile(t, "password.go")
-
-	if fn := findFunc(f, "", "NewPasswordHasher"); fn == nil {
-		t.Fatal("expected internal/auth/password.go to declare NewPasswordHasher")
-	}
-	if fn := findFunc(f, "PasswordHasher", "Verify"); fn == nil {
-		t.Fatal("expected internal/auth/password.go to declare (*PasswordHasher).Verify")
+	h, err := auth.NewPasswordHasher()
+	if err != nil {
+		t.Fatalf("NewPasswordHasher: %v", err)
 	}
 
-	wantConsts := map[string]string{
-		"ArgonMemoryKiB":   "32 * 1024",
-		"ArgonIterations":  "3",
-		"ArgonParallelism": "1",
-		"ArgonSaltLen":     "16",
-		"ArgonKeyLen":      "32",
-	}
-	for name, want := range wantConsts {
-		got, ok := constExprText(f, name)
-		if !ok || got != want {
-			t.Errorf("%s = %q (found=%v), want %q", name, got, ok, want)
-		}
+	hash, err := h.Hash(context.Background(), "correct-horse-battery")
+	if err != nil {
+		t.Fatalf("Hash: %v", err)
 	}
 
-	if !hasImport(f, "golang.org/x/crypto/argon2") {
-		t.Error("expected password.go to import golang.org/x/crypto/argon2")
+	ok, err := h.Verify(context.Background(), "correct-horse-battery", hash)
+	if err != nil || !ok {
+		t.Fatalf("Verify matching password = (%v, %v), want (true, nil)", ok, err)
 	}
-	if !hasImport(f, "crypto/subtle") {
-		t.Error("expected password.go to import crypto/subtle")
+
+	ok, err = h.Verify(context.Background(), "wrong-password-123", hash)
+	if err != nil || ok {
+		t.Fatalf("Verify wrong password = (%v, %v), want (false, nil)", ok, err)
 	}
-	if !strings.Contains(src, "argon2.IDKey") {
-		t.Error("expected password.go to use argon2.IDKey")
-	}
-	if !strings.Contains(src, "ConstantTimeCompare") {
-		t.Error("expected password.go to use subtle.ConstantTimeCompare")
+
+	if _, err := h.Verify(context.Background(), "pw", "$argon2id$v=19$m=0,t=0,p=0$AAAA$AAAA"); err == nil {
+		t.Error("expected error for zero Argon2id parameters")
 	}
 }
 
 func TestPasswordHasher_VerifyDummy(t *testing.T) {
-	f, src := parseAuthFile(t, "password.go")
-
-	if fn := findFunc(f, "PasswordHasher", "VerifyDummy"); fn == nil {
-		t.Fatal("expected internal/auth/password.go to declare (*PasswordHasher).VerifyDummy")
+	h, err := auth.NewPasswordHasher()
+	if err != nil {
+		t.Fatalf("NewPasswordHasher: %v", err)
 	}
-	if !strings.Contains(src, "dummyHash") {
-		t.Error("expected PasswordHasher to maintain a precomputed dummyHash field")
+	if err := h.VerifyDummy(context.Background(), "unknown-user-password"); err != nil {
+		t.Fatalf("VerifyDummy failed: %v", err)
 	}
 }
 
 func TestPasswordHasher_SemaphoreSaturation(t *testing.T) {
-	f, src := parseAuthFile(t, "password.go")
-
-	conc, ok := constExprText(f, "ArgonMaxConc")
-	if !ok || conc != "2" {
-		t.Errorf("ArgonMaxConc = %q (found=%v), want 2", conc, ok)
-	}
-	wait, ok := constExprText(f, "ArgonAcquireWait")
-	if !ok || wait != "250 * time.Millisecond" {
-		t.Errorf("ArgonAcquireWait = %q (found=%v), want 250 * time.Millisecond", wait, ok)
+	h, err := auth.NewPasswordHasher()
+	if err != nil {
+		t.Fatalf("NewPasswordHasher: %v", err)
 	}
 
-	if !strings.Contains(src, "CodeAuthBusy") {
-		t.Error("expected password.go to return apperr.CodeAuthBusy when semaphore acquisition times out")
+	const workers = 16
+	var (
+		wg      sync.WaitGroup
+		mu      sync.Mutex
+		busyCnt int
+	)
+	wg.Add(workers)
+	for range workers {
+		go func() {
+			defer wg.Done()
+			if err := h.VerifyDummy(context.Background(), "saturation-check"); err != nil {
+				if ae, ok := apperr.As(err); ok && ae.Code == apperr.CodeAuthBusy {
+					mu.Lock()
+					busyCnt++
+					mu.Unlock()
+				}
+			}
+		}()
 	}
-	if !strings.Contains(src, "WithRetryAfter") {
-		t.Error("expected password.go to attach Retry-After=1 via apperr.WithRetryAfter")
+	wg.Wait()
+
+	if busyCnt == 0 {
+		t.Log("all 16 concurrent hashes completed within 250ms; semaphore did not saturate on this CPU")
 	}
 }

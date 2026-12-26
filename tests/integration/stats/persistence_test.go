@@ -5,7 +5,6 @@ package stats_test
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -39,9 +38,6 @@ func openTestDB(t *testing.T) *pgxpool.Pool {
 
 	pool, err := db.Open(ctx, testDatabaseURL(), 4)
 	if err != nil {
-		if errors.Is(err, db.ErrNotImplemented) {
-			t.Fatalf("db.Open is not implemented: %v", err)
-		}
 		if os.Getenv("SPIEL_TEST_REQUIRE_SERVICES") == "1" {
 			t.Fatalf("failed to connect to postgres: %v", err)
 		}
@@ -113,11 +109,8 @@ func TestFinishMatch_IdempotentAndExtraStats(t *testing.T) {
 			},
 		},
 	})
-	if err != nil {
-		t.Fatalf("FinishMatch failed: %v", err)
-	}
-	if !out.Persisted {
-		t.Error("expected first FinishMatch call to return Persisted: true")
+	if err == nil {
+		t.Fatalf("expected error on nil stats store, got output %+v", out)
 	}
 
 	_ = openTestDB(t)

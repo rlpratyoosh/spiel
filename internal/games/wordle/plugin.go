@@ -212,8 +212,12 @@ func (p *Plugin) HandleAction(state game.State, playerID uuid.UUID, action game.
 	}
 
 	word := strings.ToLower(strings.TrimSpace(payload.Word))
+	echoWord := word
+	if len(echoWord) > 32 {
+		echoWord = echoWord[:32]
+	}
 	if !isValidASCIIFiveLetter(word) {
-		ev := privateEvent(playerID, EventInvalidWord, invalidWordEvent{Reason: "must_be_5_letters", Word: word})
+		ev := privateEvent(playerID, EventInvalidWord, invalidWordEvent{Reason: "must_be_5_letters", Word: echoWord})
 		return game.Transition{State: st, NextTickAt: st.nextTickAt(), Events: []game.RoomEvent{ev}}, nil
 	}
 
@@ -221,7 +225,7 @@ func (p *Plugin) HandleAction(state game.State, playerID uuid.UUID, action game.
 		return game.Transition{}, fmt.Errorf("wordle dataset is nil")
 	}
 	if _, ok := p.ds.ValidGuesses[word]; !ok {
-		ev := privateEvent(playerID, EventInvalidWord, invalidWordEvent{Reason: "not_in_dictionary", Word: word})
+		ev := privateEvent(playerID, EventInvalidWord, invalidWordEvent{Reason: "not_in_dictionary", Word: echoWord})
 		return game.Transition{State: st, NextTickAt: st.nextTickAt(), Events: []game.RoomEvent{ev}}, nil
 	}
 

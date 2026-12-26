@@ -7,8 +7,6 @@ import (
 	"os"
 )
 
-var ErrNotImplemented = errors.New("not implemented")
-
 type Bundle struct {
 	Wordle      *WordleData
 	Krillion    *KrillionData

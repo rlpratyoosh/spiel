@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 
 	"spiel/internal/apperr"
 	"spiel/internal/game"
@@ -50,6 +51,9 @@ func parseAndValidateConfig(raw json.RawMessage) (Config, json.RawMessage, error
 		dec.DisallowUnknownFields()
 		if err := dec.Decode(&cfg); err != nil {
 			return Config{}, nil, apperr.Wrap(apperr.CodeInvalidConfig, "invalid wordle config payload", err)
+		}
+		if err := dec.Decode(&struct{}{}); err != io.EOF {
+			return Config{}, nil, apperr.New(apperr.CodeInvalidConfig, "invalid wordle config payload: trailing data")
 		}
 	}
 

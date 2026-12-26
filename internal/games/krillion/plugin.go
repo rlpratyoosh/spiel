@@ -213,11 +213,15 @@ func (p *Plugin) handleSubmitAnswer(st *MatchState, playerID uuid.UUID, rawPaylo
 		return game.Transition{State: st, NextTickAt: st.nextTickAt()}, nil
 	}
 
-	// Submissions during preview phase are rejected without consuming an attempt
-	// or starting the 750ms cooldown.
 	if st.Phase == PhasePreview {
-		ev := privateEvent(playerID, EventInvalidAnswer, invalidAnswerEvent{Reason: "preview_phase"})
-		return game.Transition{State: st, NextTickAt: st.nextTickAt(), Events: []game.RoomEvent{ev}}, nil
+		if st.PhaseEndsAt != nil && !now.Before(*st.PhaseEndsAt) {
+			st.Phase = PhaseActive
+			endsAt := now.Add(time.Duration(st.RoundSeconds) * time.Second)
+			st.PhaseEndsAt = &endsAt
+		} else {
+			ev := privateEvent(playerID, EventInvalidAnswer, invalidAnswerEvent{Reason: "preview_phase"})
+			return game.Transition{State: st, NextTickAt: st.nextTickAt(), Events: []game.RoomEvent{ev}}, nil
+		}
 	}
 
 	if st.Phase != PhaseActive {
@@ -324,8 +328,12 @@ func (p *Plugin) enterReveal(st *MatchState, now time.Time) game.Transition {
 	r := st.CurrentRound
 	counts := make(map[string]int, len(st.Players))
 	for i := range st.Players {
-		sub := &st.Players[i].Rounds[r]
+		pl := &st.Players[i]
+		sub := &pl.Rounds[r]
 		sub.Locked = true
+		if pl.Forfeited {
+			continue
+		}
 		if sub.Matched && sub.CanonicalID != "" {
 			counts[sub.CanonicalID]++
 		}
@@ -333,6 +341,9 @@ func (p *Plugin) enterReveal(st *MatchState, now time.Time) game.Transition {
 
 	for i := range st.Players {
 		pl := &st.Players[i]
+		if pl.Forfeited {
+			continue
+		}
 		sub := &pl.Rounds[r]
 		if !sub.Matched {
 			sub.Points = 0
@@ -342,7 +353,6 @@ func (p *Plugin) enterReveal(st *MatchState, now time.Time) game.Transition {
 		}
 		pts := sub.BasePoints
 		if counts[sub.CanonicalID] >= 2 {
-			// Duplicate canonical answers trigger a collision and halve points.
 			sub.Collision = true
 			pts = sub.BasePoints / 2
 		}
@@ -449,6 +459,9 @@ func (p *Plugin) OnPlayerDisconnect(state game.State, playerID uuid.UUID, now ti
 		pl.Forfeited = true
 	}
 	if st.allPlayersForfeited() {
+		if st.Phase == PhaseActive {
+			_ = p.enterReveal(st, now)
+		}
 		return p.finishMatch(st), nil
 	}
 	if st.Phase == PhaseActive && st.allActivePlayersLocked() {
@@ -514,7 +527,6 @@ func (p *Plugin) MatchResult(state game.State) (*game.MatchResult, bool) {
 		}
 		won := false
 		if isSoloLike {
-			// SoloWinScore is 350 points.
 			won = pl.TotalScore >= SoloWinScore
 		} else {
 			won = rank == 1 && pl.TotalScore > 0

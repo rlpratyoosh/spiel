@@ -129,8 +129,11 @@ func MatchAnswer(prompt dataset.KrillionPrompt, rawInput string) (MatchCandidate
 	var best MatchCandidate
 	found := false
 
-	consider := func(entry dataset.KrillionEntry, candidateStr string) {
-		normCand := Normalize(candidateStr)
+	consider := func(entry dataset.KrillionEntry, preNormalized string, rawCandidate string) {
+		normCand := preNormalized
+		if normCand == "" {
+			normCand = Normalize(rawCandidate)
+		}
 		if normCand == "" {
 			return
 		}
@@ -160,13 +163,13 @@ func MatchAnswer(prompt dataset.KrillionPrompt, rawInput string) (MatchCandidate
 	}
 
 	for _, entry := range prompt.Entries {
-		canon := entry.Canonical
-		if canon == "" {
-			canon = entry.NormalizedCanonical
-		}
-		consider(entry, canon)
-		for _, alias := range entry.Aliases {
-			consider(entry, alias)
+		consider(entry, entry.NormalizedCanonical, entry.Canonical)
+		for i, alias := range entry.Aliases {
+			pre := ""
+			if i < len(entry.NormalizedAliases) {
+				pre = entry.NormalizedAliases[i]
+			}
+			consider(entry, pre, alias)
 		}
 	}
 

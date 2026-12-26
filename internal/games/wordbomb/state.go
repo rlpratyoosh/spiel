@@ -41,6 +41,7 @@ type MatchState struct {
 	TurnStartedAt   time.Time       `json:"turn_started_at"`
 	TurnEndsAt      *time.Time      `json:"turn_ends_at,omitempty"`
 	UsedWords       map[string]bool `json:"used_words"`
+	Exhausted       bool            `json:"exhausted,omitempty"`
 	Finished        bool            `json:"finished"`
 	Players         []PlayerState   `json:"players"`
 	RNGState1       uint64          `json:"rng_state_1"`

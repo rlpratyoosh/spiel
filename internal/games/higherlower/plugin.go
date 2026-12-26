@@ -88,8 +88,6 @@ func (p *Plugin) NewMatch(ctx game.MatchInitContext) (game.Transition, error) {
 	totalRounds := 0
 	var phaseEndsAt *time.Time
 	if ctx.Mode == game.ModeMultiplayer {
-		// VariantShowdown ("showdown") uses a fixed round count and VariantElimination ("elimination") runs until one remains.
-		// cfg.RoundMs maps to the JSON config field "round_ms".
 		if cfg.Variant == VariantShowdown {
 			totalRounds = ShowdownRounds
 		}
@@ -194,7 +192,7 @@ func drawItemFromDeck(rng *rand.Rand, deck dataset.Deck, usedByDeck map[string][
 	return picked, nil
 }
 
-func (p *Plugin) drawPair(rng *rand.Rand, deckFilter string, usedByDeck map[string][]string, chainFrom *RoundPair) (RoundPair, error) {
+func (p *Plugin) drawPair(rng *rand.Rand, deckFilter string, usedByDeck map[string][]string, chainFrom *RoundPair, prevExcludeIDs ...string) (RoundPair, error) {
 	if chainFrom != nil {
 		deck, ok := p.ds.DecksByID[chainFrom.DeckID]
 		if !ok {
@@ -224,7 +222,7 @@ func (p *Plugin) drawPair(rng *rand.Rand, deckFilter string, usedByDeck map[stri
 	if err != nil {
 		return RoundPair{}, err
 	}
-	itemA, err := drawItemFromDeck(rng, deck, usedByDeck)
+	itemA, err := drawItemFromDeck(rng, deck, usedByDeck, prevExcludeIDs...)
 	if err != nil {
 		return RoundPair{}, err
 	}
@@ -503,14 +501,17 @@ func (p *Plugin) advanceAfterReveal(st *MatchState, now time.Time) (game.Transit
 	}
 
 	var chainFrom *RoundPair
+	var prevExclude []string
 	if st.Mode == game.ModeSolo && st.DeckFilter != DeckMixed {
 		prev := st.CurrentPair
 		chainFrom = &prev
+	} else {
+		prevExclude = []string{st.CurrentPair.ItemA.ID, st.CurrentPair.ItemB.ID}
 	}
 
 	pcg := rand.NewPCG(st.RNGState1, st.RNGState2)
 	rng := rand.New(pcg)
-	pair, err := p.drawPair(rng, st.DeckFilter, st.UsedByDeck, chainFrom)
+	pair, err := p.drawPair(rng, st.DeckFilter, st.UsedByDeck, chainFrom, prevExclude...)
 	if err != nil {
 		return game.Transition{}, err
 	}
@@ -595,7 +596,11 @@ func (p *Plugin) OnPlayerDisconnect(state game.State, playerID uuid.UUID, now ti
 		pl.Forfeited = true
 		if st.Variant == VariantElimination && !pl.Eliminated {
 			pl.Eliminated = true
-			pl.RoundsSurvived = st.RoundNumber - 1
+			if st.Phase == PhaseReveal {
+				pl.RoundsSurvived = st.RoundNumber
+			} else {
+				pl.RoundsSurvived = st.RoundNumber - 1
+			}
 		}
 	}
 
@@ -604,6 +609,13 @@ func (p *Plugin) OnPlayerDisconnect(state game.State, playerID uuid.UUID, now ti
 		return p.finishMatch(st), nil
 	}
 	if st.Mode == game.ModeMultiplayer && (alive == 0 || (st.Variant == VariantElimination && alive <= 1)) {
+		// Score any locked-in picks from the current playing round before finishing.
+		if st.Phase == PhasePlaying {
+			tr := p.enterReveal(st, now)
+			if tr.Finished {
+				return tr, nil
+			}
+		}
 		if st.Variant == VariantElimination {
 			for i := range st.Players {
 				if !st.Players[i].Eliminated && !st.Players[i].Forfeited {

@@ -12,10 +12,26 @@ import (
 const minHigherLowerItems = 20
 
 type DeckItem struct {
-	ID       string  `json:"id"`
-	Name     string  `json:"name"`
-	Subtitle string  `json:"subtitle"`
-	Value    float64 `json:"value"`
+	ID       string   `json:"id"`
+	Name     string   `json:"name"`
+	Subtitle string   `json:"subtitle"`
+	Value    float64  `json:"value"`
+}
+
+type rawDeckItem struct {
+	ID       string   `json:"id"`
+	Name     string   `json:"name"`
+	Subtitle string   `json:"subtitle"`
+	Value    *float64 `json:"value"`
+}
+
+type rawDeck struct {
+	DeckID      string        `json:"deck_id"`
+	Title       string        `json:"title"`
+	MetricLabel string        `json:"metric_label"`
+	Unit        string        `json:"unit"`
+	Source      string        `json:"source"`
+	Items       []rawDeckItem `json:"items"`
 }
 
 type Deck struct {
@@ -50,9 +66,28 @@ func loadHigherLower(fsys fs.FS) (*HigherLowerData, error) {
 		if err != nil {
 			return nil, fmt.Errorf("read %s: %w", file, err)
 		}
-		var deck Deck
-		if err := json.Unmarshal(raw, &deck); err != nil {
+		var rawDeckObj rawDeck
+		if err := json.Unmarshal(raw, &rawDeckObj); err != nil {
 			return nil, fmt.Errorf("parse %s: %w", file, err)
+		}
+		deck := Deck{
+			DeckID:      rawDeckObj.DeckID,
+			Title:       rawDeckObj.Title,
+			MetricLabel: rawDeckObj.MetricLabel,
+			Unit:        rawDeckObj.Unit,
+			Source:      rawDeckObj.Source,
+			Items:       make([]DeckItem, len(rawDeckObj.Items)),
+		}
+		for i, ri := range rawDeckObj.Items {
+			if ri.Value == nil {
+				return nil, fmt.Errorf("%s item %d (%q): missing or null value", file, i, ri.ID)
+			}
+			deck.Items[i] = DeckItem{
+				ID:       ri.ID,
+				Name:     ri.Name,
+				Subtitle: ri.Subtitle,
+				Value:    *ri.Value,
+			}
 		}
 		if deck.DeckID == "" {
 			return nil, fmt.Errorf("%s: deck_id is empty", file)

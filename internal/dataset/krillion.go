@@ -136,6 +136,9 @@ func loadKrillion(fsys fs.FS) (*KrillionData, error) {
 			if pr.ID == "" {
 				return nil, fmt.Errorf("%s: prompt %d has empty id", file, i)
 			}
+			if strings.TrimSpace(pr.Text) == "" {
+				return nil, fmt.Errorf("%s prompt %q: text is empty", file, pr.ID)
+			}
 			if _, dup := seenPrompts[pr.ID]; dup {
 				return nil, fmt.Errorf("%s: duplicate prompt id %q", file, pr.ID)
 			}

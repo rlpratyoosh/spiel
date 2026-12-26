@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"time"
 
 	"spiel/internal/apperr"
@@ -104,6 +105,9 @@ func parseAndValidateConfig(raw json.RawMessage, ds *dataset.HigherLowerData) (C
 		dec.DisallowUnknownFields()
 		if err := dec.Decode(&cfg); err != nil {
 			return Config{}, nil, apperr.Wrap(apperr.CodeInvalidConfig, "invalid higherlower config payload", err)
+		}
+		if err := dec.Decode(&struct{}{}); err != io.EOF {
+			return Config{}, nil, apperr.New(apperr.CodeInvalidConfig, "invalid higherlower config payload: trailing data")
 		}
 	}
 

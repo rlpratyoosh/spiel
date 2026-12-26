@@ -7,6 +7,7 @@ import (
 	"math/rand/v2"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -26,19 +27,24 @@ const (
 	EventBombExploded = "bomb_exploded"
 	EventTurnAdvance  = "turn_advance"
 	EventMatchEnd     = "match_end"
+
+	typingThrottleInterval = 100 * time.Millisecond
 )
 
 type Plugin struct {
-	ds    *dataset.WordBombData
-	index *FragmentIndex
+	ds         *dataset.WordBombData
+	index      *FragmentIndex
+	typingMu   sync.Mutex
+	lastTyping map[uuid.UUID]time.Time
 }
 
 var _ game.Plugin = (*Plugin)(nil)
 
 func New(ds *dataset.WordBombData) *Plugin {
 	return &Plugin{
-		ds:    ds,
-		index: BuildFragmentIndex(ds),
+		ds:         ds,
+		index:      BuildFragmentIndex(ds),
+		lastTyping: make(map[uuid.UUID]time.Time),
 	}
 }
 
@@ -126,10 +132,12 @@ func (p *Plugin) NewMatch(ctx game.MatchInitContext) (game.Transition, error) {
 	}
 
 	if !ok || len(players) == 0 {
+		if !ok && len(players) > 0 {
+			st.Exhausted = true
+		}
 		return p.finishMatch(st), nil
 	}
 
-	// Fuse decays by FuseDecayPerTurnMs (250ms) per turn down to MinFuseMs (3500ms).
 	fuseMs := fuseDurationMs(cfg.InitialFuseMs, 0)
 	endsAt := ctx.Now.Add(time.Duration(fuseMs) * time.Millisecond)
 	st.CurrentFragment = fragment
@@ -223,26 +231,36 @@ func (p *Plugin) HandleAction(state game.State, playerID uuid.UUID, action game.
 	case ActionSubmitWord:
 		return p.handleSubmitWord(st, playerID, action.Payload, now)
 	case ActionTyping:
-		return p.handleTyping(st, playerID, action.Payload)
+		return p.handleTyping(st, playerID, action.Payload, now)
 	default:
 		return game.Transition{State: st, NextTickAt: st.nextTickAt()}, apperr.New(apperr.CodeInvalidRequest, "unsupported wordbomb action")
 	}
 }
 
-func (p *Plugin) handleTyping(st *MatchState, playerID uuid.UUID, rawPayload json.RawMessage) (game.Transition, error) {
+func (p *Plugin) handleTyping(st *MatchState, playerID uuid.UUID, rawPayload json.RawMessage, now time.Time) (game.Transition, error) {
 	ap := st.activePlayer()
 	if ap == nil || ap.UserID != playerID || ap.Eliminated || ap.Forfeited {
 		return game.Transition{State: st, NextTickAt: st.nextTickAt(), SkipCheckpoint: true}, nil
 	}
+
+	p.typingMu.Lock()
+	if p.lastTyping == nil {
+		p.lastTyping = make(map[uuid.UUID]time.Time)
+	}
+	if prev, ok := p.lastTyping[st.MatchID]; ok && now.Sub(prev) < typingThrottleInterval {
+		p.typingMu.Unlock()
+		return game.Transition{State: st, NextTickAt: st.nextTickAt(), SkipCheckpoint: true}, nil
+	}
+	p.lastTyping[st.MatchID] = now
+	p.typingMu.Unlock()
 
 	var payload typingPayload
 	if err := json.Unmarshal(rawPayload, &payload); err != nil {
 		return game.Transition{State: st, NextTickAt: st.nextTickAt(), SkipCheckpoint: true}, nil
 	}
 
+	// Do not mutate durable MatchState for ephemeral SkipCheckpoint typing updates.
 	draft := sanitizeASCIIDraft(payload.Draft)
-	ap.TypingDraft = draft
-
 	ev := publicEvent(EventTypingUpdate, typingUpdateEvent{
 		UserID: ap.UserID,
 		Draft:  draft,
@@ -268,23 +286,27 @@ func (p *Plugin) handleSubmitWord(st *MatchState, playerID uuid.UUID, rawPayload
 	}
 
 	word := strings.ToLower(strings.TrimSpace(payload.Word))
+	echoWord := word
+	if len(echoWord) > 64 {
+		echoWord = echoWord[:64]
+	}
 	if len(word) < 2 {
-		ev := privateEvent(playerID, EventInvalidWord, invalidWordEvent{Reason: "too_short", Word: word})
+		ev := privateEvent(playerID, EventInvalidWord, invalidWordEvent{Reason: "too_short", Word: echoWord})
 		return game.Transition{State: st, NextTickAt: st.nextTickAt(), Events: []game.RoomEvent{ev}}, nil
 	}
 	if !strings.Contains(word, st.CurrentFragment) {
-		ev := privateEvent(playerID, EventInvalidWord, invalidWordEvent{Reason: "missing_fragment", Word: word})
+		ev := privateEvent(playerID, EventInvalidWord, invalidWordEvent{Reason: "missing_fragment", Word: echoWord})
 		return game.Transition{State: st, NextTickAt: st.nextTickAt(), Events: []game.RoomEvent{ev}}, nil
 	}
 	if st.UsedWords[word] {
-		ev := privateEvent(playerID, EventInvalidWord, invalidWordEvent{Reason: "already_used", Word: word})
+		ev := privateEvent(playerID, EventInvalidWord, invalidWordEvent{Reason: "already_used", Word: echoWord})
 		return game.Transition{State: st, NextTickAt: st.nextTickAt(), Events: []game.RoomEvent{ev}}, nil
 	}
 	if p.ds == nil {
 		return game.Transition{}, fmt.Errorf("wordbomb dataset is nil")
 	}
 	if _, ok := p.ds.WordSet[word]; !ok {
-		ev := privateEvent(playerID, EventInvalidWord, invalidWordEvent{Reason: "not_in_dictionary", Word: word})
+		ev := privateEvent(playerID, EventInvalidWord, invalidWordEvent{Reason: "not_in_dictionary", Word: echoWord})
 		return game.Transition{State: st, NextTickAt: st.nextTickAt(), Events: []game.RoomEvent{ev}}, nil
 	}
 
@@ -397,6 +419,7 @@ func (p *Plugin) advanceTurn(st *MatchState, now time.Time) game.Transition {
 	st.RNGState2 = rng.Uint64()
 
 	if !ok {
+		st.Exhausted = true
 		return p.finishMatch(st)
 	}
 
@@ -415,6 +438,9 @@ func (p *Plugin) advanceTurn(st *MatchState, now time.Time) game.Transition {
 }
 
 func (p *Plugin) finishMatch(st *MatchState) game.Transition {
+	p.typingMu.Lock()
+	delete(p.lastTyping, st.MatchID)
+	p.typingMu.Unlock()
 	st.Finished = true
 	st.TurnEndsAt = nil
 	return game.Transition{
@@ -555,6 +581,9 @@ func (p *Plugin) MatchResult(state game.State) (*game.MatchResult, bool) {
 	isTied := func(a, b PlayerState) bool {
 		if a.Eliminated != b.Eliminated {
 			return false
+		}
+		if st.Exhausted && !a.Eliminated && !b.Eliminated {
+			return true
 		}
 		if a.Eliminated && a.EliminatedAtTurn != b.EliminatedAtTurn {
 			return false

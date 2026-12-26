@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"time"
 
 	"spiel/internal/apperr"
@@ -74,6 +75,9 @@ func parseAndValidateConfig(raw json.RawMessage) (Config, json.RawMessage, error
 		dec.DisallowUnknownFields()
 		if err := dec.Decode(&cfg); err != nil {
 			return Config{}, nil, apperr.Wrap(apperr.CodeInvalidConfig, "invalid krillion config payload", err)
+		}
+		if err := dec.Decode(&struct{}{}); err != io.EOF {
+			return Config{}, nil, apperr.New(apperr.CodeInvalidConfig, "invalid krillion config payload: trailing data")
 		}
 	}
 

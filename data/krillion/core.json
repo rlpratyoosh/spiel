@@ -15,7 +15,7 @@
         { "canonical_id": "cc_06", "canonical": "Marseille", "aliases": ["Marseilles"], "tier": "schooler" },
         { "canonical_id": "cc_07", "canonical": "Kochi", "aliases": ["Cochin"], "tier": "rare" },
         { "canonical_id": "cc_08", "canonical": "Gdansk", "aliases": ["Danzig"], "tier": "rare" },
-        { "canonical_id": "cc_09", "canonical": "Valparaiso", "aliases": ["Valparaíso"], "tier": "deep_cut" },
+        { "canonical_id": "cc_09", "canonical": "Valparaiso", "aliases": [], "tier": "deep_cut" },
         { "canonical_id": "cc_10", "canonical": "Tromso", "aliases": ["Tromsø"], "tier": "krillion" }
       ]
     },

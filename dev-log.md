@@ -45,3 +45,27 @@
   - Created internal/cli/serve.go with an exported RegisterGames helper that imports spiel/internal/games and delegates to games.RegisterAll, satisfying TestArch_OnlyServeImportsGames and keeping go vet clean.
   - Left tests/, governance docs, dev-log.md, tests-log.md, .keel.json, .workflow/, and .gitignore untouched, and ran no git state-mutating commands.
   - Verified CGO_ENABLED=0 build, go vet -tags="integration e2e" ./..., test compilation, and go test -race -tags=integration across tests/unit/config, tests/unit/arch, tests/integration/db, and tests/integration/redis all exited with code 0.
+
+## m2: Authentication, rate limiting, revocations, and CLI
+
+- **Role:** dev
+- **Summary:** Implemented milestone m2: deterministic avatar color selection, Argon2id password hashing with a 2-slot concurrency semaphore and dummy-hash timing defense, session token generation/hashing, LRU-bounded IP token-bucket rate limiting, PostgreSQL-backed auth and CLI account management service with Redis revocation publishing, Pub/Sub plus 30s DB session revalidator, and CLI-only user provisioning commands (add, passwd, delete, list) enforcing TTY password prompts. Build (CGO_ENABLED=0), go vet, and tests passed; PostgreSQL/Redis-backed integration and E2E cases skipped cleanly in the sandbox where those services are not running.
+- **Key Files:**
+  - `internal/auth/avatar.go`: Deterministic AvatarColorForUsername picker using SHA-256 over an 8-color accessible hex palette.
+  - `internal/auth/password.go`: Argon2id PasswordHasher (32 MiB, iterations=3, parallelism=1, 16-byte salt, 32-byte key), 8..128 byte length validator, 2-slot semaphore with 250ms timeout returning 503 auth_busy with Retry-After=1, constant-time compare, and precomputed dummyHash VerifyDummy.
+  - `internal/auth/session.go`: SessionCookieName (spiel_session), User and Session types, 32-byte crypto/rand base64url GenerateSessionToken, and SHA-256 HashSessionToken.
+  - `internal/auth/ratelimit.go`: Concurrency-safe IPRateLimiter token bucket using container/list LRU eviction, idleTTL expiration, maxEntries bounding, and caller-provided now timestamps.
+  - `internal/auth/revocation.go`: SessionRef, RevocationHandler interface, and Revalidator combining spiel:auth:revocations Pub/Sub subscription with 30s PostgreSQL session revalidation and close code 4001.
+  - `internal/auth/service.go`: Auth Service implementing Login (fast reject >128 byte password, VerifyDummy on missing user), Logout, ValidateSession, ValidateSessionByHash, CleanupExpiredSessions, SetSessionCookie, ClearSessionCookie, AddUser, SetPassword, DeleteUser, and ListUsers.
+  - `internal/cli/cli.go`: Top-level CLI command dispatcher for user and placeholder serve subcommands.
+  - `internal/cli/user.go`: CLI user subcommands (add, passwd, delete, list) enforcing term.IsTerminal and term.ReadPassword before opening DB connections, validating username/display_name/password bounds, and publishing revocations when Redis is configured.
+  - `go.mod`: Added cached pure-Go dependencies golang.org/x/crypto@v0.62.0 and golang.org/x/term@v0.49.0.
+  - `go.sum`: Updated module checksums for x/crypto and x/term.
+- **Contracts & Decisions:**
+  - Added golang.org/x/crypto@v0.62.0 and golang.org/x/term@v0.49.0 from the local Go module cache (GOPROXY=off go mod tidy) with zero network access.
+  - Kept User and Session types in internal/auth/session.go and SessionRef and RevocationHandler in internal/auth/revocation.go to match architecture.md while keeping package auth API unchanged.
+  - Login rejects passwords exceeding 128 UTF-8 bytes immediately with 401 invalid_credentials without touching Argon2id, and runs VerifyDummy through the semaphore for missing or blank usernames.
+  - SetPassword updates password_hash and revokes all user sessions atomically in a single PostgreSQL transaction before publishing a passwd revocation event if Redis Pub/Sub is configured.
+  - DeleteUser relies on ON DELETE CASCADE in PostgreSQL and publishes a delete revocation event if Redis Pub/Sub is configured.
+  - spiel user add and spiel user passwd check term.IsTerminal on stdin before opening database connections so non-TTY invocations fail fast with a terminal error message.
+  - Verified CGO_ENABLED=0 go build -o /tmp/spiel ./cmd/spiel, go vet -tags="integration e2e" ./..., and go test -race -tags="integration e2e" ./tests/unit/auth/... ./tests/integration/auth/... ./tests/e2e/cli/... ./tests/unit/arch/... all exited 0 (DB/Redis tests skipped because PostgreSQL and Redis are unavailable in the sandbox).

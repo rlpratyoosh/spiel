@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -51,7 +52,18 @@ func NewHandler(deps HandlerDeps) *Handler {
 	}
 }
 
+const maxUpgradeBuffer = 1024
+
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		w.Header().Set("Allow", http.MethodGet)
+		writeJSONError(w, &apperr.Error{
+			Code:       apperr.CodeInvalidRequest,
+			Message:    "method not allowed",
+			HTTPStatus: http.StatusMethodNotAllowed,
+		})
+		return
+	}
 	ctx := r.Context()
 
 	cookie, err := r.Cookie(auth.SessionCookieName)
@@ -73,7 +85,12 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, apperr.New(apperr.CodeInvalidOrigin, "server base URL is not configured"))
 		return
 	}
-	if err := ValidateOrigin(r.Header.Get("Origin"), h.cfg.BaseURL); err != nil {
+	origins := r.Header.Values("Origin")
+	if len(origins) != 1 {
+		writeJSONError(w, apperr.New(apperr.CodeInvalidOrigin, "invalid origin"))
+		return
+	}
+	if err := ValidateOrigin(origins[0], h.cfg.BaseURL); err != nil {
 		writeErr(w, err)
 		return
 	}
@@ -160,14 +177,19 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 		if h.rooms == nil {
 			subCancel()
-			writeJSONError(w, apperr.New(apperr.CodeRoomNotFound, "session not found"))
+			writeJSONError(w, apperr.New(apperr.CodeNotFound, "session not found"))
 			return
 		}
 		var ok bool
 		actor, ok = h.rooms.GetSoloActor(soloID)
 		if !ok {
 			subCancel()
-			writeJSONError(w, apperr.New(apperr.CodeRoomNotFound, "session not found"))
+			writeJSONError(w, apperr.New(apperr.CodeNotFound, "session not found"))
+			return
+		}
+		if actor.OwnerID() != sess.User.ID {
+			subCancel()
+			writeJSONError(w, apperr.New(apperr.CodeForbidden, "not session owner"))
 			return
 		}
 		if h.hub != nil && !h.hub.CanRegister(sess.User.ID, scopeKey) {
@@ -216,7 +238,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 						return
 					}
 					var env redisstore.Envelope
-					if err := json.Unmarshal(raw, &env); err == nil {
+					if err := json.Unmarshal(raw, &env); err == nil && len(buffered) < maxUpgradeBuffer {
 						buffered = append(buffered, bufferedEnv{env: env})
 					}
 				}
@@ -236,6 +258,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		close(stopBuffer)
 		<-bufferDone
 		cleanupSub()
+		if isRoom && h.rooms != nil {
+			h.rooms.RollbackJoin(roomCode, sess.User.ID)
+		}
 		return
 	}
 
@@ -255,32 +280,36 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		logger:      h.logger,
 	}
 
-	if err := h.hub.Register(client); err != nil {
+	if err := h.hub.RegisterWithCallback(client, func() {
+		actor.EnqueueControl(room.ControlCommand{
+			Kind:   room.CtrlUserConnected,
+			UserID: sess.User.ID,
+			At:     time.Now().UTC(),
+		})
+	}); err != nil {
 		close(stopBuffer)
 		<-bufferDone
 		cleanupSub()
+		if isRoom && h.rooms != nil {
+			h.rooms.RollbackJoin(roomCode, sess.User.ID)
+		}
 		client.Close(websocket.StatusPolicyViolation, err.Error())
 		return
 	}
 
 	defer func() {
-		remaining := h.hub.Unregister(client)
+		h.hub.UnregisterWithCallback(client, func(_ int) {
+			if actor != nil {
+				actor.EnqueueControl(room.ControlCommand{
+					Kind:   room.CtrlUserDisconnected,
+					UserID: sess.User.ID,
+					At:     time.Now().UTC(),
+				})
+			}
+		})
 		cleanupSub()
-		if remaining == 0 && actor != nil {
-			actor.EnqueueControl(room.ControlCommand{
-				Kind:   room.CtrlUserDisconnected,
-				UserID: sess.User.ID,
-				At:     time.Now().UTC(),
-			})
-		}
 		client.Close(websocket.StatusNormalClosure, "")
 	}()
-
-	actor.EnqueueControl(room.ControlCommand{
-		Kind:   room.CtrlUserConnected,
-		UserID: sess.User.ID,
-		At:     time.Now().UTC(),
-	})
 
 	connCtx, cancelConn := context.WithCancel(subCtx)
 	defer cancelConn()
@@ -315,8 +344,11 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Stream live Pub/Sub envelopes for this connection.
+	var liveSubWG sync.WaitGroup
 	if subCh != nil {
+		liveSubWG.Add(1)
 		go func() {
+			defer liveSubWG.Done()
 			for {
 				select {
 				case <-connCtx.Done():
@@ -340,6 +372,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	client.readLoop(connCtx)
 	cancelConn()
+	liveSubWG.Wait()
 	writerWG.Wait()
 }
 
@@ -352,6 +385,9 @@ func writeErr(w http.ResponseWriter, err error) {
 }
 
 func writeJSONError(w http.ResponseWriter, ae *apperr.Error) {
+	if ae.RetryAfter > 0 {
+		w.Header().Set("Retry-After", strconv.Itoa(ae.RetryAfter))
+	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(ae.HTTPStatus)
 	_ = json.NewEncoder(w).Encode(map[string]any{

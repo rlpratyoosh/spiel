@@ -25,7 +25,7 @@ const (
 )
 
 var (
-	ErrNotImplemented = errors.New("not implemented")
+	ErrRevocationPublishFailed = errors.New("revocation publish failed")
 	usernameRE        = regexp.MustCompile(`^[a-z0-9._-]{2,32}$`)
 )
 
@@ -319,7 +319,7 @@ func (s *Service) SetPassword(ctx context.Context, username, password string) (u
 			UserID: userID,
 			Reason: redisstore.RevocationPasswd,
 		}); err != nil {
-			return userID, fmt.Errorf("publish passwd revocation: %w", err)
+			return userID, fmt.Errorf("%w: publish passwd revocation: %w", ErrRevocationPublishFailed, err)
 		}
 	}
 	return userID, nil
@@ -349,7 +349,7 @@ func (s *Service) DeleteUser(ctx context.Context, username string) (uuid.UUID, e
 			UserID: userID,
 			Reason: redisstore.RevocationDelete,
 		}); err != nil {
-			return userID, fmt.Errorf("publish delete revocation: %w", err)
+			return userID, fmt.Errorf("%w: publish delete revocation: %w", ErrRevocationPublishFailed, err)
 		}
 	}
 	return userID, nil

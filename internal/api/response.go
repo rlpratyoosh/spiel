@@ -41,23 +41,34 @@ func writeError(w http.ResponseWriter, err error) {
 }
 
 func decodeJSON(r *http.Request, dst any) error {
-	if r.Body == nil {
+	empty, err := decodeOptionalJSON(r, dst)
+	if err != nil {
+		return err
+	}
+	if empty {
 		return apperr.New(apperr.CodeInvalidRequest, "empty request body")
+	}
+	return nil
+}
+
+func decodeOptionalJSON(r *http.Request, dst any) (bool, error) {
+	if r.Body == nil {
+		return true, nil
 	}
 	defer func() { _ = r.Body.Close() }()
 	limited := io.LimitReader(r.Body, maxJSONBodyBytes+1)
 	data, err := io.ReadAll(limited)
 	if err != nil {
-		return apperr.New(apperr.CodeInvalidRequest, "failed to read request body")
+		return false, apperr.New(apperr.CodeInvalidRequest, "failed to read request body")
 	}
 	if len(data) > maxJSONBodyBytes {
-		return apperr.New(apperr.CodeInvalidRequest, "request body too large")
+		return false, apperr.New(apperr.CodeInvalidRequest, "request body too large")
 	}
 	if len(data) == 0 {
-		return apperr.New(apperr.CodeInvalidRequest, "empty request body")
+		return true, nil
 	}
 	if err := json.Unmarshal(data, dst); err != nil {
-		return apperr.New(apperr.CodeInvalidRequest, "invalid JSON payload")
+		return false, apperr.New(apperr.CodeInvalidRequest, "invalid JSON payload")
 	}
-	return nil
+	return false, nil
 }

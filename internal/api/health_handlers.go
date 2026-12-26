@@ -14,17 +14,19 @@ func (s *Server) handleHealthz(w http.ResponseWriter, r *http.Request) {
 	redisStatus := "ok"
 	healthy := true
 
-	if s.deps.DB != nil {
-		if err := s.deps.DB.Ping(ctx); err != nil {
-			dbStatus = "unavailable"
-			healthy = false
-		}
+	if s.deps.DB == nil {
+		dbStatus = "unavailable"
+		healthy = false
+	} else if err := s.deps.DB.Ping(ctx); err != nil {
+		dbStatus = "unavailable"
+		healthy = false
 	}
-	if s.deps.Redis != nil {
-		if err := s.deps.Redis.Ping(ctx); err != nil {
-			redisStatus = "unavailable"
-			healthy = false
-		}
+	if s.deps.Redis == nil {
+		redisStatus = "unavailable"
+		healthy = false
+	} else if err := s.deps.Redis.Ping(ctx); err != nil {
+		redisStatus = "unavailable"
+		healthy = false
 	}
 
 	status := http.StatusOK

@@ -46,6 +46,10 @@ func (h *Hub) CanRegister(userID uuid.UUID, scopeKey string) bool {
 }
 
 func (h *Hub) Register(c *Client) error {
+	return h.RegisterWithCallback(c, nil)
+}
+
+func (h *Hub) RegisterWithCallback(c *Client, onRegistered func()) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 
@@ -59,10 +63,17 @@ func (h *Hub) Register(c *Client) error {
 	addClient(h.byUser, c.userID, c)
 	addClient(h.byScope, c.scopeKey, c)
 	addClient(h.byUserScope, usk, c)
+	if onRegistered != nil {
+		onRegistered()
+	}
 	return nil
 }
 
 func (h *Hub) Unregister(c *Client) int {
+	return h.UnregisterWithCallback(c, nil)
+}
+
+func (h *Hub) UnregisterWithCallback(c *Client, onUnregistered func(remaining int)) int {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 
@@ -73,7 +84,11 @@ func (h *Hub) Unregister(c *Client) int {
 
 	usk := userScopeKey{userID: c.userID, scopeKey: c.scopeKey}
 	removeClient(h.byUserScope, usk, c)
-	return len(h.byUserScope[usk])
+	remaining := len(h.byUserScope[usk])
+	if onUnregistered != nil {
+		onUnregistered(remaining)
+	}
+	return remaining
 }
 
 func (h *Hub) CloseAll(code websocket.StatusCode, reason string) {
@@ -185,8 +200,10 @@ func personalizeEnvelopeMessage(env redisstore.Envelope, viewerID uuid.UUID) []b
 	}
 
 	var parsed struct {
-		Type    string         `json:"type"`
-		Payload map[string]any `json:"payload"`
+		Type        string         `json:"type"`
+		Payload     map[string]any `json:"payload"`
+		Seq         uint64         `json:"seq,omitempty"`
+		ServerNowMs int64          `json:"server_now_ms,omitempty"`
 	}
 	if err := json.Unmarshal(env.Message, &parsed); err != nil {
 		return env.Message

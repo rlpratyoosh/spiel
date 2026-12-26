@@ -30,8 +30,12 @@ func (s *Server) handleStartSolo(w http.ResponseWriter, r *http.Request) {
 		Mode   string          `json:"mode"`
 		Config json.RawMessage `json:"config"`
 	}
-	if err := decodeJSON(r, &req); err != nil {
-		// Allow empty body to default to solo mode with empty config.
+	empty, err := decodeOptionalJSON(r, &req)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	if empty {
 		req.Mode = string(game.ModeSolo)
 		req.Config = json.RawMessage(`{}`)
 	}

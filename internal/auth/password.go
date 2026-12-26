@@ -132,6 +132,9 @@ func parseArgon2idHash(encoded string) (memory, iterations uint32, parallelism u
 	if _, err = fmt.Sscanf(parts[3], "m=%d,t=%d,p=%d", &memory, &iterations, &parallelism); err != nil {
 		return 0, 0, 0, nil, nil, errors.New("invalid argon2id parameters")
 	}
+	if memory == 0 || iterations == 0 || parallelism == 0 {
+		return 0, 0, 0, nil, nil, errors.New("invalid argon2id parameters: must be positive")
+	}
 
 	salt, err = base64.RawStdEncoding.Strict().DecodeString(parts[4])
 	if err != nil || len(salt) == 0 {

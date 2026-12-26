@@ -10,6 +10,15 @@ import (
 )
 
 func (s *Server) handleGameAsset(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.Header().Set("Allow", "GET, HEAD")
+		writeAppError(w, &apperr.Error{
+			Code:       apperr.CodeInvalidRequest,
+			Message:    "method not allowed",
+			HTTPStatus: http.StatusMethodNotAllowed,
+		})
+		return
+	}
 	if s.deps.WebFS == nil {
 		writeAppError(w, apperr.New(apperr.CodeNotFound, "asset not found"))
 		return
@@ -54,7 +63,9 @@ func (s *Server) handleGameAsset(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", contentType)
 	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(data)
+	if r.Method != http.MethodHead {
+		_, _ = w.Write(data)
+	}
 }
 
 func (s *Server) handleStaticOrSPA(w http.ResponseWriter, r *http.Request) {

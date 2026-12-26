@@ -15,8 +15,11 @@ import (
 
 const (
 	DefaultRevalidateInterval = 30 * time.Second
+	sessionCleanupEveryTicks  = 20
 	wsCloseSessionRevoked     = websocket.StatusCode(4001)
 	wsCloseReasonRevoked      = "session_revoked"
+	minResubscribeBackoff     = 1 * time.Second
+	maxResubscribeBackoff     = 30 * time.Second
 )
 
 type SessionRef struct {
@@ -52,19 +55,57 @@ func (r *Revalidator) Run(ctx context.Context) error {
 		return nil
 	}
 
-	var msgs <-chan []byte
-	var unsub func() error
-	if r.pubsub != nil {
-		ch, fn, err := r.pubsub.Subscribe(ctx, redisstore.ChannelAuthRevocations)
-		if err == nil {
-			msgs = ch
-			unsub = fn
-		}
-	}
-	defer func() {
+	var (
+		msgs        <-chan []byte
+		unsub       func() error
+		retryTimer  *time.Timer
+		retryCh     <-chan time.Time
+		backoff     = minResubscribeBackoff
+		cleanupTick = 0
+	)
+	closeSub := func() {
 		if unsub != nil {
 			_ = unsub()
+			unsub = nil
 		}
+		msgs = nil
+	}
+	scheduleResub := func() {
+		if r.pubsub == nil {
+			return
+		}
+		if retryTimer != nil {
+			retryTimer.Stop()
+		}
+		retryTimer = time.NewTimer(backoff)
+		retryCh = retryTimer.C
+		backoff *= 2
+		if backoff > maxResubscribeBackoff {
+			backoff = maxResubscribeBackoff
+		}
+	}
+	trySubscribe := func() {
+		if r.pubsub == nil {
+			return
+		}
+		closeSub()
+		ch, fn, err := r.pubsub.Subscribe(ctx, redisstore.ChannelAuthRevocations)
+		if err != nil {
+			scheduleResub()
+			return
+		}
+		msgs = ch
+		unsub = fn
+		backoff = minResubscribeBackoff
+		retryCh = nil
+	}
+
+	trySubscribe()
+	defer func() {
+		if retryTimer != nil {
+			retryTimer.Stop()
+		}
+		closeSub()
 	}()
 
 	interval := r.interval
@@ -78,14 +119,22 @@ func (r *Revalidator) Run(ctx context.Context) error {
 		select {
 		case <-ctx.Done():
 			return nil
+		case <-retryCh:
+			trySubscribe()
 		case raw, ok := <-msgs:
 			if !ok {
-				msgs = nil
+				closeSub()
+				scheduleResub()
 				continue
 			}
 			r.handleMessage(ctx, raw)
 		case <-ticker.C:
 			r.revalidateActive(ctx)
+			cleanupTick++
+			if cleanupTick >= sessionCleanupEveryTicks && r.auth != nil {
+				cleanupTick = 0
+				_, _ = r.auth.CleanupExpiredSessions(ctx)
+			}
 		}
 	}
 }

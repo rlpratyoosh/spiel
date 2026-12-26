@@ -17,9 +17,11 @@ import (
 )
 
 const (
-	clientSendBuffer = 64
-	writeTimeout     = 5 * time.Second
-	pingTimeout      = 10 * time.Second
+	clientSendBuffer   = 64
+	writeTimeout       = 5 * time.Second
+	pingTimeout        = 10 * time.Second
+	ttlRefreshInterval = 30 * time.Second
+	ttlRefreshTimeout  = 2 * time.Second
 )
 
 type msgRateLimiter struct {
@@ -63,10 +65,11 @@ type Client struct {
 	isRoom      bool
 	roomCode    string
 	soloID      uuid.UUID
-	roomIdleTTL time.Duration
-	send        chan []byte
-	closeOnce   sync.Once
-	logger      *slog.Logger
+	roomIdleTTL    time.Duration
+	lastTTLRefresh time.Time
+	send           chan []byte
+	closeOnce      sync.Once
+	logger         *slog.Logger
 }
 
 func (c *Client) Enqueue(msg []byte) bool {
@@ -131,12 +134,32 @@ func (c *Client) readLoop(ctx context.Context) {
 func (c *Client) handleMessage(ctx context.Context, msg ClientMessage) {
 	switch msg.Type {
 	case MsgPing:
-		c.refreshTTL(ctx)
-		c.sendServerMessage(MsgPong, map[string]int64{
+		var pingReq struct {
+			ClientTS int64 `json:"client_ts"`
+		}
+		if len(msg.Payload) > 0 {
+			_ = json.Unmarshal(msg.Payload, &pingReq)
+		}
+		c.maybeRefreshTTL(ctx)
+		resp := map[string]int64{
 			"server_now_ms": time.Now().UTC().UnixMilli(),
+		}
+		if pingReq.ClientTS > 0 {
+			resp["client_ts"] = pingReq.ClientTS
+		}
+		c.sendServerMessage(MsgPong, resp)
+
+	case MsgLobbyLeave:
+		if c.actor == nil {
+			return
+		}
+		c.actor.EnqueueControl(room.ControlCommand{
+			Kind:   room.CtrlLeave,
+			UserID: c.userID,
+			At:     time.Now().UTC(),
 		})
 
-	case MsgLobbySelectGame, MsgLobbySetReady, MsgLobbyStart, MsgLobbyReturnToLobby, MsgLobbyLeave, MsgGameAction:
+	case MsgLobbySelectGame, MsgLobbySetReady, MsgLobbyStart, MsgLobbyReturnToLobby, MsgGameAction:
 		if c.actor == nil {
 			return
 		}
@@ -157,7 +180,7 @@ func (c *Client) handleMessage(ctx context.Context, msg ClientMessage) {
 			return
 		}
 		var req struct {
-			TargetUserID uuid.UUID `json:"target_user_id"`
+			UserID uuid.UUID `json:"user_id"`
 		}
 		_ = json.Unmarshal(msg.Payload, &req)
 		replyCh := make(chan error, 1)
@@ -185,8 +208,8 @@ func (c *Client) handleMessage(ctx context.Context, msg ClientMessage) {
 					}
 					return
 				}
-				if req.TargetUserID != uuid.Nil {
-					c.hub.KickUserFromScope(c.scopeKey, req.TargetUserID, CloseKicked, "kicked")
+				if req.UserID != uuid.Nil {
+					c.hub.KickUserFromScope(c.scopeKey, req.UserID, CloseKicked, "kicked")
 				}
 			case <-ctx.Done():
 			}
@@ -224,6 +247,22 @@ func (c *Client) writeLoop(ctx context.Context) {
 			}
 		}
 	}
+}
+
+func (c *Client) maybeRefreshTTL(ctx context.Context) {
+	if c.redis == nil || c.roomIdleTTL <= 0 {
+		return
+	}
+	now := time.Now()
+	if !c.lastTTLRefresh.IsZero() && now.Sub(c.lastTTLRefresh) < ttlRefreshInterval {
+		return
+	}
+	c.lastTTLRefresh = now
+	go func() {
+		rctx, cancel := context.WithTimeout(ctx, ttlRefreshTimeout)
+		defer cancel()
+		c.refreshTTL(rctx)
+	}()
 }
 
 func (c *Client) refreshTTL(ctx context.Context) {

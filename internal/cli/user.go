@@ -80,7 +80,7 @@ func runUserAdd(ctx context.Context, args []string, stdin *os.File, stdout, stde
 		return 1
 	}
 
-	svc, cleanup, err := openCLIAuthService(ctx, getenv, false)
+	svc, cleanup, err := openCLIAuthService(ctx, getenv, false, true)
 	if err != nil {
 		fmt.Fprintf(stderr, "error: %v\n", err)
 		return 1
@@ -117,7 +117,7 @@ func runUserPasswd(ctx context.Context, args []string, stdin *os.File, stdout, s
 		return 1
 	}
 
-	svc, cleanup, err := openCLIAuthService(ctx, getenv, true)
+	svc, cleanup, err := openCLIAuthService(ctx, getenv, true, true)
 	if err != nil {
 		fmt.Fprintf(stderr, "error: %v\n", err)
 		return 1
@@ -125,8 +125,12 @@ func runUserPasswd(ctx context.Context, args []string, stdin *os.File, stdout, s
 	defer cleanup()
 
 	if _, err := svc.SetPassword(ctx, normalized, password); err != nil {
-		fmt.Fprintf(stderr, "error: %v\n", err)
-		return 1
+		if errors.Is(err, auth.ErrRevocationPublishFailed) {
+			fmt.Fprintf(stderr, "warning: password committed, but %v\n", err)
+		} else {
+			fmt.Fprintf(stderr, "error: %v\n", err)
+			return 1
+		}
 	}
 
 	fmt.Fprintf(stdout, "updated password for %s\n", normalized)
@@ -147,7 +151,7 @@ func runUserDelete(ctx context.Context, args []string, stdout, stderr io.Writer,
 		return 2
 	}
 
-	svc, cleanup, err := openCLIAuthService(ctx, getenv, true)
+	svc, cleanup, err := openCLIAuthService(ctx, getenv, true, false)
 	if err != nil {
 		fmt.Fprintf(stderr, "error: %v\n", err)
 		return 1
@@ -155,8 +159,12 @@ func runUserDelete(ctx context.Context, args []string, stdout, stderr io.Writer,
 	defer cleanup()
 
 	if _, err := svc.DeleteUser(ctx, normalized); err != nil {
-		fmt.Fprintf(stderr, "error: %v\n", err)
-		return 1
+		if errors.Is(err, auth.ErrRevocationPublishFailed) {
+			fmt.Fprintf(stderr, "warning: user deleted, but %v\n", err)
+		} else {
+			fmt.Fprintf(stderr, "error: %v\n", err)
+			return 1
+		}
 	}
 
 	fmt.Fprintf(stdout, "deleted user %s\n", normalized)
@@ -170,7 +178,7 @@ func runUserList(ctx context.Context, args []string, stdout, stderr io.Writer, g
 		return 2
 	}
 
-	svc, cleanup, err := openCLIAuthService(ctx, getenv, false)
+	svc, cleanup, err := openCLIAuthService(ctx, getenv, false, false)
 	if err != nil {
 		fmt.Fprintf(stderr, "error: %v\n", err)
 		return 1
@@ -217,7 +225,7 @@ func promptConfirmedPassword(stdin *os.File, stderr io.Writer, firstPrompt, conf
 	return password, nil
 }
 
-func openCLIAuthService(ctx context.Context, getenv func(string) string, useRedis bool) (*auth.Service, func(), error) {
+func openCLIAuthService(ctx context.Context, getenv func(string) string, useRedis, needHasher bool) (*auth.Service, func(), error) {
 	cfg, err := config.LoadUserCLIConfig(getenv)
 	if err != nil {
 		return nil, nil, err
@@ -232,10 +240,14 @@ func openCLIAuthService(ctx context.Context, getenv func(string) string, useRedi
 		return nil, nil, fmt.Errorf("migrate database: %w", err)
 	}
 
-	hasher, err := auth.NewPasswordHasher()
-	if err != nil {
-		pool.Close()
-		return nil, nil, err
+	var hasher *auth.PasswordHasher
+	if needHasher {
+		var hErr error
+		hasher, hErr = auth.NewPasswordHasher()
+		if hErr != nil {
+			pool.Close()
+			return nil, nil, hErr
+		}
 	}
 
 	var redisClient *redisstore.Client

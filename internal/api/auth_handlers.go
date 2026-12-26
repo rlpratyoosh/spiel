@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"spiel/internal/apperr"
+	"spiel/internal/auth"
 	"spiel/internal/ws"
 )
 
@@ -73,8 +74,13 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.deps.Auth != nil {
-		if cookie, err := r.Cookie("spiel_session"); err == nil && cookie.Value != "" {
-			if tokenHash, delErr := s.deps.Auth.Logout(r.Context(), cookie.Value); delErr == nil && s.deps.Hub != nil {
+		if cookie, err := r.Cookie(auth.SessionCookieName); err == nil && cookie.Value != "" {
+			tokenHash, delErr := s.deps.Auth.Logout(r.Context(), cookie.Value)
+			if delErr != nil {
+				writeError(w, delErr)
+				return
+			}
+			if s.deps.Hub != nil {
 				s.deps.Hub.DisconnectSession(tokenHash, ws.CloseSessionRevoked, "session_revoked")
 			}
 		} else if s.deps.Hub != nil {
@@ -82,9 +88,7 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 		}
 		s.deps.Auth.ClearSessionCookie(w)
 	}
-	writeJSON(w, http.StatusOK, map[string]string{
-		"status": "logged_out",
-	})
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {

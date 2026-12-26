@@ -68,3 +68,19 @@
   - Both game plugins are verified to implement all 14 game.Plugin interface methods plus New constructor, avoid crypto/rand and time.Now(), persist math/rand/v2 PCG uint64 state fields and forfeited flags, and serialize state with encoding/json.
   - Only new non-empty files under tests/ were created; no existing tests or files outside tests/ were modified, no git commit/checkout/reset/branch commands were run, and no long dashes (U+2014 or U+2013) were used.
   - Verified compilation with go test -race -c -o /dev/null ./tests/unit/games/wordle/... and ./tests/unit/games/krillion/... (exit 0), go vet (exit 0), and confirmed red failures with go test -race -v ./tests/unit/games/wordle/... ./tests/unit/games/krillion/... (exit 1, all 6 Wordle tests and all 8 Krillion tests failing cleanly on missing plugin directories).
+
+## m5: Word Bomb, Higher/Lower plugins, and registry
+
+- **Role:** test
+- **Summary:** Added upfront m5 unit tests under tests/ covering Word Bomb fragment index and plugin contracts, Higher/Lower plugin contracts, cross-plugin/core isolation checks, and games.RegisterAll registration. Verified all three test packages compile cleanly under go test -race and go vet, and fail red on the current m0 stubs.
+- **Key Files:**
+  - `tests/unit/games/wordbomb/index_test.go`: Black-box AST contract test verifying internal/games/wordbomb/index.go declares FragmentIndex, BuildFragmentIndex, and PickFragment with minCandidates -> 5 -> 1 -> ("", false) exhaustion fallback and no crypto/rand or time imports.
+  - `tests/unit/games/wordbomb/plugin_test.go`: Black-box AST contract tests verifying Word Bomb plugin file layout, strict isolation, full game.Plugin method set, fuse decay (3500ms floor, 250ms step), burned/used words, typing SkipCheckpoint with 64-char cap, 21/26-letter bonus checklist, Solo extra.best_word_streak, and deterministic PCG snapshot serialization.
+  - `tests/unit/games/higherlower/plugin_test.go`: Black-box AST contract tests verifying Higher/Lower plugin file layout, strict isolation, full game.Plugin method set, same-deck pairing and ModeSolo chaining, Item B hidden value during playing and exact ties, Showdown/Elimination scoring and round_ms timeouts, next_round action, and deterministic PCG snapshot serialization.
+  - `tests/unit/arch/plugins_test.go`: Architecture tests confirming zero cross-plugin or forbidden core imports inside internal/games/* and verifying games.RegisterAll registers higherlower, krillion, wordbomb, and wordle into game.Registry.
+- **Contracts & Decisions:**
+  - Did not modify existing tests/unit/arch/imports_test.go; added cross-plugin isolation and games.RegisterAll checks in new file tests/unit/arch/plugins_test.go to honor the create-only rule under tests/.
+  - Because internal/games/wordbomb and internal/games/higherlower do not exist yet on m0 stubs, those unit tests follow the go/ast contract pattern established in m4 so they compile cleanly without referencing missing packages and fail red on the m0 stubs.
+  - TestArch_RegisterAllRegistersFourPlugins invokes the real games.RegisterAll stub with an empty dataset.Bundle and fails red on ErrNotImplemented.
+  - Only new non-empty files under tests/ were created; no files outside tests/ were modified, no git commit/checkout/reset/branch commands were run, and no long dashes (U+2014 or U+2013) were used.
+  - Verified with go test -race -v ./tests/unit/games/wordbomb/... ./tests/unit/games/higherlower/... ./tests/unit/arch/... (exit 1, FAIL in all three packages) and go vet (exit 0).

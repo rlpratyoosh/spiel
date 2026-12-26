@@ -1,6 +1,319 @@
 :root[data-game="wordle"],
 .theme-wordle {
   --game-accent: #538d4e;
+  --wordle-bg: #121213;
+  --wordle-surface: #1a1a1c;
+  --wordle-border: #3a3a3c;
+  --wordle-border-active: #787c7e;
+  --wordle-correct: #538d4e;
+  --wordle-present: #b59f3b;
+  --wordle-absent: #3a3a3c;
+  --wordle-key-bg: #818384;
+  --wordle-key-fg: #f8fafc;
+  --wordle-text: #f8fafc;
+  --wordle-muted: #9ca3af;
+}
+
+.theme-wordle .wordle-root {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  color: var(--wordle-text);
+  max-width: 960px;
+  margin: 0 auto;
+  width: 100%;
+}
+
+.theme-wordle .wordle-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 12px 16px;
+  background: var(--wordle-surface);
+  border: 1px solid var(--wordle-border);
+  border-radius: 14px;
+}
+
+.theme-wordle .wordle-title-group {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.theme-wordle .wordle-title {
+  margin: 0;
+  font-size: 1.35rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.theme-wordle .wordle-timer {
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  font-size: 1.05rem;
+  padding: 4px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--wordle-border);
+  background: var(--wordle-bg);
+}
+
+.theme-wordle .wordle-status {
+  min-height: 24px;
+  text-align: center;
+  font-weight: 600;
+  font-size: 0.95rem;
+  color: var(--wordle-muted);
+}
+
+.theme-wordle .wordle-status--error {
+  color: #fca5a5;
+}
+
+.theme-wordle .wordle-status--win {
+  color: #86efac;
+}
+
+.theme-wordle .wordle-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 260px;
+  gap: 20px;
+  align-items: start;
+}
+
+.theme-wordle .wordle-layout--solo {
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: center;
+}
+
+.theme-wordle .wordle-play-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  width: 100%;
+  max-width: 520px;
+  margin: 0 auto;
+}
+
+.theme-wordle .wordle-board {
+  display: grid;
+  grid-template-rows: repeat(6, 1fr);
+  gap: 6px;
+  width: 100%;
+  max-width: 340px;
+}
+
+.theme-wordle .wordle-row {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 6px;
+}
+
+.theme-wordle .wordle-row--shake {
+  animation: wordle-shake 320ms ease;
+}
+
+.theme-wordle .wordle-tile {
+  aspect-ratio: 1 / 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 2px solid var(--wordle-border);
+  background: var(--wordle-bg);
+  color: var(--wordle-text);
+  font-size: 1.7rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  border-radius: 6px;
+  user-select: none;
+  transition: transform 120ms ease, background-color 180ms ease, border-color 180ms ease;
+}
+
+.theme-wordle .wordle-tile--filled {
+  border-color: var(--wordle-border-active);
+  transform: scale(1.03);
+}
+
+.theme-wordle .wordle-tile--correct {
+  background: var(--wordle-correct);
+  border-color: var(--wordle-correct);
+  animation: wordle-pop 280ms ease;
+}
+
+.theme-wordle .wordle-tile--present {
+  background: var(--wordle-present);
+  border-color: var(--wordle-present);
+  animation: wordle-pop 280ms ease;
+}
+
+.theme-wordle .wordle-tile--absent {
+  background: var(--wordle-absent);
+  border-color: var(--wordle-absent);
+}
+
+.theme-wordle .wordle-keyboard {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+}
+
+.theme-wordle .wordle-kb-row {
+  display: flex;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+}
+
+.theme-wordle .wordle-key {
+  flex: 1 1 0;
+  min-width: 28px;
+  min-height: 48px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--wordle-key-bg);
+  color: var(--wordle-key-fg);
+  font-family: inherit;
+  font-size: 0.85rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  cursor: pointer;
+  padding: 0 4px;
+  transition: background-color 140ms ease, transform 100ms ease;
+}
+
+.theme-wordle .wordle-key:hover:not(:disabled) {
+  filter: brightness(1.1);
+}
+
+.theme-wordle .wordle-key:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+.theme-wordle .wordle-key:focus-visible {
+  outline: 2px solid #86efac;
+  outline-offset: 2px;
+}
+
+.theme-wordle .wordle-key--wide {
+  flex: 1.55 1 0;
+  font-size: 0.78rem;
+  padding: 0 8px;
+}
+
+.theme-wordle .wordle-key--correct {
+  background: var(--wordle-correct);
+}
+
+.theme-wordle .wordle-key--present {
+  background: var(--wordle-present);
+}
+
+.theme-wordle .wordle-key--absent {
+  background: var(--wordle-absent);
+  color: #cbd5e1;
+}
+
+.theme-wordle .wordle-key:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+
+.theme-wordle .wordle-opponents {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px;
+  background: var(--wordle-surface);
+  border: 1px solid var(--wordle-border);
+  border-radius: 14px;
+}
+
+.theme-wordle .wordle-opponents__title {
+  margin: 0;
+  font-size: 0.9rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--wordle-muted);
+}
+
+.theme-wordle .wordle-opp-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  background: var(--wordle-bg);
+  border: 1px solid var(--wordle-border);
+  border-radius: 10px;
+}
+
+.theme-wordle .wordle-opp-card__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.theme-wordle .wordle-opp-grid {
+  display: grid;
+  grid-template-rows: repeat(6, 10px);
+  gap: 3px;
+}
+
+.theme-wordle .wordle-opp-row {
+  display: grid;
+  grid-template-columns: repeat(5, 10px);
+  gap: 3px;
+}
+
+.theme-wordle .wordle-opp-cell {
+  border-radius: 2px;
+  background: #27272a;
+}
+
+.theme-wordle .wordle-opp-cell--correct {
+  background: var(--wordle-correct);
+}
+
+.theme-wordle .wordle-opp-cell--present {
+  background: var(--wordle-present);
+}
+
+.theme-wordle .wordle-opp-cell--absent {
+  background: var(--wordle-absent);
+}
+
+@keyframes wordle-shake {
+  0%, 100% { transform: translateX(0); }
+  20% { transform: translateX(-6px); }
+  40% { transform: translateX(6px); }
+  60% { transform: translateX(-4px); }
+  80% { transform: translateX(4px); }
+}
+
+@keyframes wordle-pop {
+  0% { transform: scale(0.92); }
+  50% { transform: scale(1.06); }
+  100% { transform: scale(1); }
+}
+
+@media (max-width: 780px) {
+  .theme-wordle .wordle-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .theme-wordle .wordle-tile {
+    font-size: 1.45rem;
+  }
+  .theme-wordle .wordle-key {
+    min-height: 44px;
+    font-size: 0.78rem;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

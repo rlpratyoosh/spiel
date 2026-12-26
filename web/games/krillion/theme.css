@@ -1,6 +1,257 @@
 :root[data-game="krillion"],
 .theme-krillion {
   --game-accent: #38bdf8;
+  --krillion-bg: #041322;
+  --krillion-surface: #082038;
+  --krillion-elevated: #0d2e4d;
+  --krillion-border: rgba(56, 189, 248, 0.24);
+  --krillion-text: #e0f2fe;
+  --krillion-muted: #7dd3fc;
+  --krillion-danger: #f87171;
+  --krillion-gold: #fbbf24;
+  --krillion-hadal: #a78bfa;
+  --krillion-abyssal: #22d3ee;
+}
+
+.theme-krillion .krillion-root {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  max-width: 960px;
+  margin: 0 auto;
+  width: 100%;
+  color: var(--krillion-text);
+  background: linear-gradient(180deg, rgba(14, 116, 144, 0.14) 0%, rgba(4, 19, 34, 0.45) 100%);
+  border: 1px solid var(--krillion-border);
+  border-radius: 18px;
+  padding: 18px;
+}
+
+.theme-krillion .krillion-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.theme-krillion .krillion-title-group {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.theme-krillion .krillion-title {
+  margin: 0;
+  font-size: 1.35rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  color: #bae6fd;
+}
+
+.theme-krillion .krillion-timer {
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: var(--krillion-surface);
+  border: 1px solid var(--krillion-border);
+  color: #e0f2fe;
+}
+
+.theme-krillion .krillion-progress {
+  width: 100%;
+  height: 8px;
+  border-radius: 999px;
+  overflow: hidden;
+  border: 0;
+  background: rgba(15, 23, 42, 0.8);
+  accent-color: var(--game-accent);
+}
+
+.theme-krillion .krillion-prompt-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 20px;
+  border-radius: 14px;
+  background: var(--krillion-surface);
+  border: 1px solid var(--krillion-border);
+  text-align: center;
+}
+
+.theme-krillion .krillion-phase-tag {
+  font-size: 0.78rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  color: var(--krillion-muted);
+}
+
+.theme-krillion .krillion-prompt {
+  margin: 0;
+  font-size: clamp(1.2rem, 2.6vw, 1.7rem);
+  font-weight: 800;
+  line-height: 1.3;
+  color: #f0f9ff;
+}
+
+.theme-krillion .krillion-form {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.theme-krillion .krillion-input {
+  flex: 1 1 220px;
+  min-height: 46px;
+  padding: 0 14px;
+  border-radius: 10px;
+  border: 1px solid var(--krillion-border);
+  background: #020c17;
+  color: var(--krillion-text);
+  font-family: inherit;
+  font-size: 1rem;
+}
+
+.theme-krillion .krillion-input:focus-visible {
+  outline: 2px solid var(--game-accent);
+  outline-offset: 2px;
+}
+
+.theme-krillion .krillion-input:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.theme-krillion .krillion-submit {
+  min-height: 46px;
+  padding: 0 20px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--game-accent);
+  color: #041322;
+  font-family: inherit;
+  font-weight: 800;
+  font-size: 0.95rem;
+  cursor: pointer;
+  transition: transform 120ms ease, filter 140ms ease;
+}
+
+.theme-krillion .krillion-submit:hover:not(:disabled) {
+  filter: brightness(1.1);
+}
+
+.theme-krillion .krillion-submit:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.theme-krillion .krillion-meta-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 0.9rem;
+  color: var(--krillion-muted);
+}
+
+.theme-krillion .krillion-feedback {
+  min-height: 22px;
+  font-size: 0.92rem;
+  font-weight: 600;
+}
+
+.theme-krillion .krillion-feedback--error {
+  color: var(--krillion-danger);
+}
+
+.theme-krillion .krillion-feedback--ok {
+  color: #86efac;
+}
+
+.theme-krillion .krillion-sonar-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.theme-krillion .krillion-player {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--krillion-surface);
+  border: 1px solid var(--krillion-border);
+  transition: transform 180ms ease, border-color 180ms ease;
+}
+
+.theme-krillion .krillion-player--self {
+  border-color: var(--game-accent);
+  background: var(--krillion-elevated);
+}
+
+.theme-krillion .krillion-player__left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.theme-krillion .krillion-player__name {
+  font-weight: 700;
+  color: #f0f9ff;
+}
+
+.theme-krillion .krillion-player__right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.theme-krillion .krillion-depth {
+  font-variant-numeric: tabular-nums;
+  font-weight: 800;
+  color: #7dd3fc;
+}
+
+.theme-krillion .krillion-tier {
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  background: rgba(56, 189, 248, 0.16);
+  color: #bae6fd;
+}
+
+.theme-krillion .krillion-tier--collision {
+  background: rgba(251, 191, 36, 0.2);
+  color: #fde68a;
+}
+
+.theme-krillion .krillion-tier--miss {
+  background: rgba(248, 113, 113, 0.18);
+  color: #fecaca;
+}
+
+.theme-krillion .krillion-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+@media (max-width: 640px) {
+  .theme-krillion .krillion-root {
+    padding: 12px;
+  }
+  .theme-krillion .krillion-prompt-card {
+    padding: 14px;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

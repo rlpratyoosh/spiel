@@ -251,3 +251,23 @@
   - All API calls go through web/js/api.js and always attach X-Requested-With: spiel and same-origin credentials.
   - SpielSocket handles room.snapshot seq ordering, ping/pong server clock-offset calculation, exponential backoff reconnection, and force-close codes 4001/4003.
   - web/embed.go includes games/* and the four web/games/<slug>/ stubs were updated minimally with slug, themeClass, mount lifecycle hooks, and prefers-reduced-motion CSS so go test -race ./tests/unit/web/... passes ahead of full m9 plugin implementations.
+
+## m9: Per-game frontend plugins and bespoke themes
+
+- **Role:** dev
+- **Summary:** Implemented milestone m9 by replacing the four placeholder game plugins and minimal theme stylesheets under web/games/ with full CSP-safe, accessible, responsive ES module plugins and bespoke themes for wordle, krillion, wordbomb, and higherlower. Verified CGO_ENABLED=0 build, go vet with integration/e2e tags, and race-enabled cumulative tests for ./tests/unit/web/... and ./tests/unit/api/....
+- **Key Files:**
+  - `web/games/wordle/game.js`: Wordle ES module plugin with 6x5 board, physical and on-screen keyboard, color-ranked key states, server-synced countdown timer, spoiler-free opponent mini-grids, shake feedback, and guess/invalid_word/guess_result handling.
+  - `web/games/wordle/theme.css`: Bespoke dark Wordle theme scoped to .theme-wordle and :root[data-game="wordle"] with tile/key state styles, shake/pop animations, responsive mobile layout, and prefers-reduced-motion support.
+  - `web/games/krillion/game.js`: Krillion ES module plugin with preview/active/reveal/finished phase UI, server-synced timer and progress bar, answer submission form, attempts remaining counter, collision/tier reveal badges, depth standings, and solo next_round action.
+  - `web/games/krillion/theme.css`: Bespoke deep-sea bathymetric Krillion theme scoped to .theme-krillion and :root[data-game="krillion"] with responsive layout and prefers-reduced-motion support.
+  - `web/games/wordbomb/game.js`: Word Bomb ES module plugin with fragment bomb arena, live fuse progress bar and urgent state under 3s, throttled live typing indicator, per-player lives/streaks/alphabet checklists, and submit_word/typing/event handling.
+  - `web/games/wordbomb/theme.css`: Bespoke industrial ember Word Bomb theme scoped to .theme-wordbomb and :root[data-game="wordbomb"] with fuse/bomb pulse and boom keyframes, responsive player grid, and prefers-reduced-motion support.
+  - `web/games/higherlower/game.js`: Higher/Lower ES module plugin with side-by-side comparison cards, masked vs revealed metric values, Higher/Lower buttons and keyboard shortcuts (ArrowUp/H, ArrowDown/L), solo next_round control, countdown progress bar, and ranked player pick status.
+  - `web/games/higherlower/theme.css`: Bespoke violet editorial Higher/Lower theme scoped to .theme-higherlower and :root[data-game="higherlower"] with comparison arena grid, mobile stacking, and prefers-reduced-motion support.
+- **Contracts & Decisions:**
+  - All four plugins export default { slug, themeClass, mount(containerEl, ctx) } returning { update, event, unmount } and match the exact action, event, and MatchView JSON contracts from internal/games/*/plugin.go and internal/games/*/view.go.
+  - Implemented all DOM updates with document.createElement, textContent, className, dataset, and addEventListener with zero innerHTML, outerHTML, insertAdjacentHTML, document.write, inline style attributes, style tags, or external asset URLs to satisfy strict CSP and tests/unit/web/ security tests.
+  - Used native HTML progress elements for countdown and fuse bars instead of dynamic inline width styles so style-src 'self' remains strictly honored.
+  - Wordle opponent mini-grids render only tile states and status flags without exposing opponent words or target words during play; Krillion displays only spoiler-free tier, depth, and collision fields; Higher/Lower masks Item B value until reveal/finished.
+  - Verification passed: CGO_ENABLED=0 go build -o /tmp/spiel ./cmd/spiel, go vet -tags="integration e2e" ./..., and go test -race -count=1 ./tests/unit/web/... ./tests/unit/api/... (ok spiel/tests/unit/web 2.050s, ok spiel/tests/unit/api 1.035s).

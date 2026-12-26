@@ -1,12 +1,310 @@
 :root[data-game="wordbomb"],
 .theme-wordbomb {
   --game-accent: #f97316;
+  --wb-bg: #14100d;
+  --wb-surface: #1f1914;
+  --wb-elevated: #2a2119;
+  --wb-border: rgba(249, 115, 22, 0.28);
+  --wb-text: #fff7ed;
+  --wb-muted: #fdba74;
+  --wb-danger: #ef4444;
+  --wb-ok: #4ade80;
+}
+
+.theme-wordbomb .wb-root {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  max-width: 960px;
+  margin: 0 auto;
+  width: 100%;
+  color: var(--wb-text);
+  background: radial-gradient(circle at 50% 0%, rgba(249, 115, 22, 0.16), transparent 60%), var(--wb-bg);
+  border: 1px solid var(--wb-border);
+  border-radius: 18px;
+  padding: 18px;
+}
+
+.theme-wordbomb .wb-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.theme-wordbomb .wb-title-group {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.theme-wordbomb .wb-title {
+  margin: 0;
+  font-size: 1.35rem;
+  font-weight: 900;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: #fed7aa;
+}
+
+.theme-wordbomb .wb-arena {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  padding: 22px 16px;
+  border-radius: 16px;
+  background: var(--wb-surface);
+  border: 1px solid var(--wb-border);
+}
+
+.theme-wordbomb .wb-arena--boom {
+  animation: wb-boom 380ms ease;
+}
+
+.theme-wordbomb .wb-turn-label {
+  font-size: 0.92rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--wb-muted);
+}
+
+.theme-wordbomb .wb-fragment-bomb {
+  min-width: 150px;
+  min-height: 110px;
+  padding: 18px 28px;
+  border-radius: 999px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: radial-gradient(circle at 35% 30%, #fb923c, #c2410c 72%);
+  border: 3px solid #ffedd5;
+  box-shadow: 0 0 28px rgba(249, 115, 22, 0.42);
+  font-family: var(--font-mono);
+  font-size: clamp(2rem, 5vw, 3rem);
+  font-weight: 900;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: #ffffff;
+}
+
+.theme-wordbomb .wb-fragment-bomb--urgent {
+  background: radial-gradient(circle at 35% 30%, #f87171, #b91c1c 72%);
+  box-shadow: 0 0 32px rgba(239, 68, 68, 0.55);
+  animation: wb-pulse 450ms ease infinite alternate;
+}
+
+.theme-wordbomb .wb-fuse-wrap {
+  width: 100%;
+  max-width: 440px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.theme-wordbomb .wb-fuse-progress {
+  width: 100%;
+  height: 12px;
+  border-radius: 999px;
+  overflow: hidden;
+  border: 0;
+  background: #292524;
+  accent-color: #f97316;
+}
+
+.theme-wordbomb .wb-fuse-progress--urgent {
+  accent-color: #ef4444;
+}
+
+.theme-wordbomb .wb-fuse-text {
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  font-size: 0.9rem;
+  color: #fed7aa;
+}
+
+.theme-wordbomb .wb-live-draft {
+  min-height: 28px;
+  font-family: var(--font-mono);
+  font-size: 1.15rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #fef3c7;
+}
+
+.theme-wordbomb .wb-form {
+  display: flex;
+  gap: 10px;
+  width: 100%;
+  max-width: 480px;
+  flex-wrap: wrap;
+}
+
+.theme-wordbomb .wb-input {
+  flex: 1 1 200px;
+  min-height: 46px;
+  padding: 0 14px;
+  border-radius: 10px;
+  border: 2px solid var(--wb-border);
+  background: #0c0a09;
+  color: var(--wb-text);
+  font-family: var(--font-mono);
+  font-size: 1.05rem;
+  text-transform: uppercase;
+}
+
+.theme-wordbomb .wb-input:focus-visible {
+  outline: 2px solid var(--game-accent);
+  outline-offset: 2px;
+}
+
+.theme-wordbomb .wb-input:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.theme-wordbomb .wb-submit {
+  min-height: 46px;
+  padding: 0 20px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--game-accent);
+  color: #14100d;
+  font-family: inherit;
+  font-weight: 800;
+  font-size: 0.95rem;
+  cursor: pointer;
+}
+
+.theme-wordbomb .wb-submit:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.theme-wordbomb .wb-feedback {
+  min-height: 22px;
+  font-weight: 600;
+  font-size: 0.92rem;
+  text-align: center;
+}
+
+.theme-wordbomb .wb-feedback--error {
+  color: #fca5a5;
+}
+
+.theme-wordbomb .wb-feedback--ok {
+  color: var(--wb-ok);
+}
+
+.theme-wordbomb .wb-players {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 12px;
+}
+
+.theme-wordbomb .wb-player {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 12px;
+  background: var(--wb-surface);
+  border: 1px solid var(--wb-border);
+}
+
+.theme-wordbomb .wb-player--active {
+  border-color: var(--game-accent);
+  background: var(--wb-elevated);
+  box-shadow: 0 0 0 1px rgba(249, 115, 22, 0.4);
+}
+
+.theme-wordbomb .wb-player--out {
+  opacity: 0.55;
+}
+
+.theme-wordbomb .wb-player__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.theme-wordbomb .wb-player__name {
+  font-weight: 700;
+  font-size: 0.95rem;
+}
+
+.theme-wordbomb .wb-lives {
+  display: flex;
+  gap: 4px;
+  font-size: 0.95rem;
+}
+
+.theme-wordbomb .wb-life-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  background: #f97316;
+  display: inline-block;
+}
+
+.theme-wordbomb .wb-player__stats {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 0.8rem;
+  color: #fed7aa;
+}
+
+.theme-wordbomb .wb-checklist {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+}
+
+.theme-wordbomb .wb-letter {
+  width: 19px;
+  height: 19px;
+  border-radius: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  background: #292524;
+  color: #a8a29e;
+}
+
+.theme-wordbomb .wb-letter--lit {
+  background: #ea580c;
+  color: #fff7ed;
+}
+
+@keyframes wb-pulse {
+  from { transform: scale(1); }
+  to { transform: scale(1.05); }
+}
+
+@keyframes wb-boom {
+  0% { transform: scale(1); }
+  25% { transform: translateX(-8px) scale(0.99); }
+  50% { transform: translateX(8px) scale(1.01); }
+  75% { transform: translateX(-4px); }
+  100% { transform: translateX(0); }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .theme-wordbomb,
   .theme-wordbomb * {
     animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
   }
 }

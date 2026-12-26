@@ -42,6 +42,3 @@ type ServerMessage struct {
 	Type    string `json:"type"`
 	Payload any    `json:"payload"`
 }
-
-type Hub struct{}
-type Handler struct{}

@@ -174,3 +174,37 @@
   - StartOrResumeSolo for daily writes Redis keys first before calling ReserveDaily so Redis failure returns 503 redis_unavailable with zero DB rows created, and never abandons an in_progress daily on Redis ExistsBoth errors.
   - Actor processes unbounded FIFO controlQueue before tick timers and bounded actionCh (capacity 256), drops excess actions with CodeActorOverloaded, and avoids mutating state/seq or writing Redis on SkipCheckpoint transitions.
   - Recovery uses ScanRoomCodes and ScanSessionIDs (never KEYS), preserves CurrentMatchID, CurrentMatchSeed, and CurrentMatchStartedAt, and advances overdue timers with OnTick.
+
+## m7: WebSocket hub, HTTP API server, and serve CLI
+
+- **Role:** dev
+- **Summary:** Implemented milestone m7: WebSocket transport (origin validation, hub with 3-tab cap and revocation controls, client read/write loops with frame and rate limits, subscribe-before-snapshot handler), full HTTP REST API server with security headers, CSRF, auth, redacted access logging, strict game asset serving, minimal embedded web assets (including game stubs for static asset tests), and the spiel serve CLI with ordered boot and graceful shutdown. Build, go vet, and all m7 unit/e2e/arch tests pass with -race.
+- **Key Files:**
+  - `internal/ws/protocol.go`: WebSocket frame, rate limit, keepalive, tab cap, close code, and message type constants and envelopes (removed placeholder Hub/Handler stubs).
+  - `internal/ws/origin.go`: Strict RFC 6455 Origin header validation against SPIEL_BASE_URL scheme, hostname, and effective port.
+  - `internal/ws/hub.go`: Thread-safe connection hub enforcing 3-tab cap per user/scope, revocation and kick disconnects, TargetUserID filtering, and per-viewer updated_personal_streak injection.
+  - `internal/ws/client.go`: Per-connection read/write loops with 16 KiB frame cap, 20 msgs/sec token bucket limiter, 25s keepalive pings, sliding Redis TTL refresh, and room action forwarding.
+  - `internal/ws/handler.go`: HTTP-to-WS upgrade handler implementing session auth, Origin check, mutually exclusive room/solo validation, subscribe-before-snapshot buffering, and live Pub/Sub streaming.
+  - `internal/api/server.go`: HTTP API server wiring middleware, route table, /ws dispatch, /games/ asset handler, and JSON 404 handling for unknown /api/* paths.
+  - `internal/api/middleware.go`: SecurityHeaders (exact CSP connect-src), RequireCSRF (X-Requested-With: spiel), RequireAuth (spiel_session cookie), and redacted AccessLog middleware.
+  - `internal/api/response.go`: JSON response, error envelope (with Retry-After support), and size-limited JSON request body decoding helpers.
+  - `internal/api/auth_handlers.go`: POST /api/auth/login (IP rate limiting, Retry-After, AuthBusy/InvalidCredentials handling), POST /api/auth/logout (live WS revocation), and GET /api/auth/me.
+  - `internal/api/games_handlers.go`: GET /api/games returning registered plugin metadata and config schemas.
+  - `internal/api/health_handlers.go`: GET /healthz probing PostgreSQL and Redis connectivity.
+  - `internal/api/room_handlers.go`: POST /api/rooms and GET /api/rooms/{code} room creation and preview endpoints.
+  - `internal/api/solo_handlers.go`: POST /api/solo/{slug} starting or resuming solo and daily game sessions.
+  - `internal/api/stats_handlers.go`: GET /api/stats/me and GET /api/leaderboard/{slug} stats and leaderboard endpoints.
+  - `internal/api/static_handlers.go`: Strict /games/{slug}/{game.js,theme.css} serving with registry validation and SPA static fallback that never catches /api/*, /ws, or /games/*.
+  - `internal/cli/serve.go`: spiel serve command implementing the full boot order, auth revalidator wiring, room recovery, and graceful SIGINT/SIGTERM shutdown.
+  - `internal/cli/cli.go`: Wired the serve subcommand dispatch to runServe.
+  - `web/embed.go`: Minimal embedded filesystem exporting index.html for the server binary.
+  - `web/index.html`: Minimal HTML5 shell stub pending m8 expansion.
+  - `web/games/wordle/game.js`: Minimal game module stub for m7 static asset validation pending m9.
+- **Contracts & Decisions:**
+  - Strict Origin validation in internal/ws/origin.go rejects missing, empty, or null origins and compares case-insensitive scheme, hostname, and config.EffectivePort against SPIEL_BASE_URL.
+  - Subscribe-before-snapshot ordering in internal/ws/handler.go subscribes to the Redis Pub/Sub channel before calling JoinRoom or JoinSolo, buffers envelopes across the upgrade and snapshot send, and flushes only ephemeral envelopes or those with seq strictly greater than snapshot_seq.
+  - Hub enforces MaxTabsPerUserScope (3) per user and scope, supports CloseAll(1001), DisconnectSession, DisconnectUser, KickUserFromScope, and ActiveSessions, filters by TargetUserID, and strips PersonalStreaks while injecting updated_personal_streak per viewer on match.finished.
+  - HTTP middleware enforces SecurityHeaders with exact derived ws:// or wss:// CSP connect-src, RequireCSRF requiring X-Requested-With: spiel on mutating /api/* requests before auth checks, RequireAuth returning 401 JSON errors, and AccessLog redacting credentials and game payloads.
+  - Static asset handler never falls back to index.html for /api/*, /ws, or /games/*; /games/{slug}/{file} validates slug against game.Registry and allows only game.js and theme.css with explicit Content-Type headers.
+  - internal/cli/serve.go follows the exact boot order (config, postgres open+migrate, redis open+ping, datasets, game registry RegisterAll, auth, stats, hub+room manager+recover, revalidator, api+http server) and graceful shutdown (stop accepting, shutdown room manager, close WS 1001 Going Away, stop revalidator, drain pools).
+  - Verification passed: CGO_ENABLED=0 go build -o /tmp/spiel ./cmd/spiel, go vet -tags="integration e2e" ./..., and go test -race -tags=e2e ./tests/unit/ws/... ./tests/unit/api/... ./tests/e2e/api/... ./tests/unit/arch/....

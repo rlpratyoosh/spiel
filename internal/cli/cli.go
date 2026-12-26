@@ -26,8 +26,7 @@ func Run(ctx context.Context, args []string, stdin *os.File, stdout, stderr io.W
 	case "user":
 		return runUser(ctx, args[1:], stdin, stdout, stderr, getenv)
 	case "serve":
-		fmt.Fprintln(stderr, "serve command not yet implemented")
-		return 1
+		return runServe(ctx, stderr, getenv)
 	default:
 		fmt.Fprintf(stderr, "unknown command %q\n", args[0])
 		printUsage(stderr)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"sync"
 
 	"github.com/google/uuid"
 )
@@ -66,6 +67,7 @@ func (p *PubSub) Subscribe(ctx context.Context, channel string) (<-chan []byte, 
 	}
 
 	out := make(chan []byte, 64)
+	stopCh := make(chan struct{})
 	done := make(chan struct{})
 	go func() {
 		defer close(out)
@@ -74,6 +76,8 @@ func (p *PubSub) Subscribe(ctx context.Context, channel string) (<-chan []byte, 
 		for {
 			select {
 			case <-ctx.Done():
+				return
+			case <-stopCh:
 				return
 			case msg, ok := <-ch:
 				if !ok {
@@ -84,15 +88,22 @@ func (p *PubSub) Subscribe(ctx context.Context, channel string) (<-chan []byte, 
 				case out <- payload:
 				case <-ctx.Done():
 					return
+				case <-stopCh:
+					return
 				}
 			}
 		}
 	}()
 
+	var once sync.Once
+	var closeErr error
 	unsub := func() error {
-		err := sub.Close()
+		once.Do(func() {
+			close(stopCh)
+			closeErr = sub.Close()
+		})
 		<-done
-		return err
+		return closeErr
 	}
 	return out, unsub, nil
 }

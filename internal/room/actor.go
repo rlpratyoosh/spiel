@@ -3,7 +3,6 @@ package room
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"log/slog"
 	"sort"
 	"sync"
@@ -12,6 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	"spiel/internal/apperr"
+	"spiel/internal/auth"
 	"spiel/internal/game"
 	"spiel/internal/redisstore"
 	"spiel/internal/stats"
@@ -33,11 +33,14 @@ type Actor struct {
 	plugin   game.Plugin
 	state    game.State
 
-	nextTickAt   *time.Time
-	graceTimers  map[uuid.UUID]*time.Timer
-	allDiscTimer *time.Timer
-	idleTimer    *time.Timer
-	closed       bool
+	nextTickAt          *time.Time
+	graceTimers         map[uuid.UUID]*time.Timer
+	graceTimerSeqs      map[uuid.UUID]uint64
+	allDiscTimer        *time.Timer
+	idleTimer           *time.Timer
+	pendingFinish       bool
+	needsRecoveryTimers bool
+	closed              bool
 
 	actionCh chan ActionCommand
 
@@ -57,8 +60,10 @@ type playerProfile struct {
 }
 
 type serverEnvelope struct {
-	Type    string `json:"type"`
-	Payload any    `json:"payload"`
+	Type        string `json:"type"`
+	Payload     any    `json:"payload"`
+	Seq         uint64 `json:"seq,omitempty"`
+	ServerNowMs int64  `json:"server_now_ms,omitempty"`
 }
 
 func newRoomActor(
@@ -89,8 +94,9 @@ func newRoomActor(
 		kicks:       kicks,
 		plugin:      plugin,
 		state:       state,
-		graceTimers: make(map[uuid.UUID]*time.Timer),
-		actionCh:    make(chan ActionCommand, ActionQueueCap),
+		graceTimers:    make(map[uuid.UUID]*time.Timer),
+		graceTimerSeqs: make(map[uuid.UUID]uint64),
+		actionCh:       make(chan ActionCommand, ActionQueueCap),
 		controlWake: make(chan struct{}, 1),
 		done:        make(chan struct{}),
 		logger:      m.logger,
@@ -119,8 +125,9 @@ func newSoloActor(
 		kicks:       make(map[uuid.UUID]time.Time),
 		plugin:      plugin,
 		state:       state,
-		graceTimers: make(map[uuid.UUID]*time.Timer),
-		actionCh:    make(chan ActionCommand, ActionQueueCap),
+		graceTimers:    make(map[uuid.UUID]*time.Timer),
+		graceTimerSeqs: make(map[uuid.UUID]uint64),
+		actionCh:       make(chan ActionCommand, ActionQueueCap),
 		controlWake: make(chan struct{}, 1),
 		done:        make(chan struct{}),
 		logger:      m.logger,
@@ -156,6 +163,9 @@ func (a *Actor) popControl() (ControlCommand, bool) {
 	cmd := a.controlQueue[0]
 	a.controlQueue[0] = ControlCommand{}
 	a.controlQueue = a.controlQueue[1:]
+	if len(a.controlQueue) == 0 {
+		a.controlQueue = nil
+	}
 	return cmd, true
 }
 
@@ -188,8 +198,15 @@ func (a *Actor) run(ctx context.Context) {
 	defer a.stopAllTimers()
 
 	a.resetIdleTimer()
-	if a.plugin != nil && a.state != nil {
+	if a.pendingFinish {
+		a.pendingFinish = false
+		a.finishMatch(ctx, time.Now().UTC())
+	} else if a.plugin != nil && a.state != nil {
 		a.nextTickAt = a.plugin.NextTickAt(a.state)
+	}
+	if a.needsRecoveryTimers {
+		a.needsRecoveryTimers = false
+		a.startRecoveryTimers(time.Now().UTC())
 	}
 
 	var tickTimer *time.Timer
@@ -231,7 +248,7 @@ func (a *Actor) run(ctx context.Context) {
 		// Priority 2: controlWake, then tick timer, then bounded actionCh.
 		select {
 		case <-ctx.Done():
-			a.handleShutdown(context.Background())
+			a.handleShutdown(context.Background(), true)
 			return
 		case <-a.controlWake:
 			continue
@@ -245,9 +262,76 @@ func (a *Actor) run(ctx context.Context) {
 				}
 				return
 			}
-			a.handleAction(ctx, cmd)
+			if a.handleAction(ctx, cmd) {
+				return
+			}
 		}
 	}
+}
+
+func (a *Actor) startRecoveryTimers(now time.Time) {
+	if a.mode != game.ModeMultiplayer || a.manager.reconnectGrace <= 0 {
+		return
+	}
+	a.mu.RLock()
+	type reconn struct {
+		uid  uuid.UUID
+		wait time.Duration
+	}
+	var list []reconn
+	for uid, seat := range a.players {
+		if seat.Status == redisstore.SeatReconnecting && seat.TabCount == 0 {
+			wait := a.manager.reconnectGrace
+			if seat.DisconnectedAt != nil {
+				rem := a.manager.reconnectGrace - now.Sub(*seat.DisconnectedAt)
+				if rem < 0 {
+					rem = 0
+				}
+				wait = rem
+			}
+			list = append(list, reconn{uid: uid, wait: wait})
+		}
+	}
+	playing := a.roomRec.Status == redisstore.RoomStatusPlaying
+	allDisc := a.allPlayersDisconnectedLocked()
+	a.mu.RUnlock()
+
+	for _, r := range list {
+		a.scheduleGraceTimer(r.uid, r.wait)
+	}
+	if playing && allDisc && a.allDiscTimer == nil {
+		a.allDiscTimer = time.AfterFunc(a.manager.reconnectGrace, func() {
+			a.EnqueueControl(ControlCommand{
+				Kind: CtrlAbandonAllDisconnected,
+				At:   time.Now().UTC(),
+			})
+		})
+	}
+}
+
+func (a *Actor) scheduleGraceTimer(userID uuid.UUID, wait time.Duration) {
+	if old, exists := a.graceTimers[userID]; exists {
+		old.Stop()
+	}
+	a.graceTimerSeqs[userID]++
+	seq := a.graceTimerSeqs[userID]
+	uid := userID
+	a.graceTimers[userID] = time.AfterFunc(wait, func() {
+		a.EnqueueControl(ControlCommand{
+			Kind:     CtrlGraceExpired,
+			UserID:   uid,
+			TimerSeq: seq,
+			At:       time.Now().UTC(),
+		})
+	})
+}
+
+func (a *Actor) cancelGraceTimer(userID uuid.UUID) {
+	if tm, ok := a.graceTimers[userID]; ok {
+		tm.Stop()
+		delete(a.graceTimers, userID)
+	}
+	a.graceTimerSeqs[userID]++
 }
 
 func (a *Actor) stopAllTimers() {
@@ -297,12 +381,26 @@ func (a *Actor) handleControl(ctx context.Context, cmd ControlCommand) bool {
 	switch cmd.Kind {
 	case CtrlTick:
 		a.handleTick(ctx, now)
+	case CtrlJoin:
+		res := a.handleJoin(ctx, cmd.User, now)
+		if cmd.JoinCh != nil {
+			cmd.JoinCh <- res
+		}
+	case CtrlRollbackJoin:
+		a.handleRollbackJoin(ctx, cmd.UserID, now)
+	case CtrlSnapshot:
+		snap, ch := a.snapshotForLocked(cmd.UserID)
+		if cmd.SnapCh != nil {
+			cmd.SnapCh <- snapshotResult{snap: snap, channel: ch}
+		}
 	case CtrlUserConnected:
 		a.handleUserConnected(ctx, cmd.UserID, now)
 	case CtrlUserDisconnected:
 		a.handleUserDisconnected(ctx, cmd.UserID, now)
 	case CtrlGraceExpired:
-		a.handleGraceExpired(ctx, cmd.UserID, now)
+		a.handleGraceExpired(ctx, cmd.UserID, cmd.TimerSeq, now)
+	case CtrlAbandonAllDisconnected:
+		a.handleAbandonAllDisconnected(ctx, now)
 	case CtrlLeave:
 		return a.handleLeave(ctx, cmd.UserID, now)
 	case CtrlKick:
@@ -310,27 +408,141 @@ func (a *Actor) handleControl(ctx context.Context, cmd ControlCommand) bool {
 	case CtrlUserDeleted:
 		return a.handleUserDeleted(ctx, cmd.UserID, now)
 	case CtrlShutdown:
-		a.handleShutdown(ctx)
+		a.handleShutdown(ctx, true)
 		return true
 	}
 	return false
 }
 
-func (a *Actor) handleShutdown(ctx context.Context) {
+func (a *Actor) handleShutdown(ctx context.Context, checkpoint bool) {
 	a.mu.Lock()
 	if a.closed {
 		a.mu.Unlock()
 		return
 	}
 	a.closed = true
+	hostID := a.roomRec.HostID
+	soloUserID := a.soloRec.UserID
 	a.mu.Unlock()
 
-	_ = a.checkpointCurrent(ctx)
-	if a.mode == game.ModeMultiplayer {
-		a.manager.unregisterRoom(a.code, a.roomRec.HostID)
-	} else if a.sessionID != nil {
-		a.manager.unregisterSolo(*a.sessionID, a.soloRec.UserID)
+	if checkpoint {
+		_ = a.checkpointCurrent(ctx)
 	}
+	if a.mode == game.ModeMultiplayer {
+		a.manager.unregisterRoom(a.code, hostID)
+	} else if a.sessionID != nil {
+		a.manager.unregisterSolo(*a.sessionID, soloUserID)
+	}
+}
+
+func (a *Actor) handleJoin(ctx context.Context, user auth.User, now time.Time) joinResult {
+	a.resetIdleTimer()
+	if a.mode != game.ModeMultiplayer {
+		a.mu.Lock()
+		if a.soloRec.UserID != user.ID {
+			a.mu.Unlock()
+			return joinResult{err: apperr.New(apperr.CodeForbidden, "not session owner")}
+		}
+		a.profiles[user.ID] = playerProfile{
+			UserID:      user.ID,
+			Username:    user.Username,
+			DisplayName: user.DisplayName,
+			AvatarColor: user.AvatarColor,
+		}
+		a.mu.Unlock()
+		snap, ch := a.snapshotForLocked(user.ID)
+		return joinResult{snap: snap, channel: ch}
+	}
+
+	a.mu.Lock()
+	for id, exp := range a.kicks {
+		if !exp.After(now) {
+			delete(a.kicks, id)
+		}
+	}
+	if exp, kicked := a.kicks[user.ID]; kicked && exp.After(now) {
+		a.mu.Unlock()
+		return joinResult{err: apperr.New(apperr.CodeKickedCooldown, "you were recently kicked from this room")}
+	}
+	_, exists := a.players[user.ID]
+	if !exists && len(a.players) >= MaxRoomOccupancy {
+		a.mu.Unlock()
+		return joinResult{err: apperr.New(apperr.CodeRoomFull, "room is full")}
+	}
+	prevProf, hadProf := a.profiles[user.ID]
+	a.profiles[user.ID] = playerProfile{
+		UserID:      user.ID,
+		Username:    user.Username,
+		DisplayName: user.DisplayName,
+		AvatarColor: user.AvatarColor,
+	}
+	prevNextJoinSeq := a.roomRec.NextJoinSeq
+	newlyAdded := false
+	if !exists {
+		newlyAdded = true
+		status := redisstore.SeatConnected
+		if a.roomRec.Status == redisstore.RoomStatusPlaying {
+			status = redisstore.SeatSpectating
+		}
+		a.players[user.ID] = redisstore.PlayerSeat{
+			UserID:  user.ID,
+			Status:  status,
+			JoinSeq: a.roomRec.NextJoinSeq,
+		}
+		a.roomRec.NextJoinSeq++
+	}
+	a.mu.Unlock()
+
+	if err := a.checkpointAndBump(ctx); err != nil {
+		a.mu.Lock()
+		if newlyAdded {
+			delete(a.players, user.ID)
+			a.roomRec.NextJoinSeq = prevNextJoinSeq
+		}
+		if hadProf {
+			a.profiles[user.ID] = prevProf
+		} else {
+			delete(a.profiles, user.ID)
+		}
+		a.mu.Unlock()
+		return joinResult{err: apperr.Wrap(apperr.CodeRedisUnavailable, "failed to save join state", err)}
+	}
+
+	if newlyAdded {
+		a.publishSnapshot(ctx, nil)
+	}
+	snap, ch := a.snapshotForLocked(user.ID)
+	return joinResult{snap: snap, channel: ch, newlyAdded: newlyAdded}
+}
+
+func (a *Actor) handleRollbackJoin(ctx context.Context, userID uuid.UUID, _ time.Time) {
+	if a.mode != game.ModeMultiplayer {
+		return
+	}
+	a.mu.Lock()
+	seat, ok := a.players[userID]
+	if !ok || seat.TabCount > 0 {
+		a.mu.Unlock()
+		return
+	}
+	delete(a.players, userID)
+	delete(a.profiles, userID)
+	oldHost := a.roomRec.HostID
+	newHost := a.maybeMigrateHostLocked()
+	remaining := len(a.players)
+	a.mu.Unlock()
+	if newHost != oldHost {
+		a.manager.transferHost(a.code, oldHost, newHost)
+	}
+	if remaining == 0 {
+		a.handleShutdown(ctx, false)
+		if a.manager.roomStore != nil {
+			_ = a.manager.roomStore.DeleteRoom(ctx, a.code)
+		}
+		return
+	}
+	_ = a.checkpointAndBump(ctx)
+	a.publishSnapshot(ctx, nil)
 }
 
 func (a *Actor) handleTick(ctx context.Context, now time.Time) {
@@ -344,30 +556,31 @@ func (a *Actor) handleTick(ctx context.Context, now time.Time) {
 		a.nextTickAt = a.plugin.NextTickAt(a.state)
 		return
 	}
-	a.applyTransition(ctx, tr, now, nil)
+	_ = a.applyTransition(ctx, tr, now, nil)
 }
 
 func (a *Actor) handleUserConnected(ctx context.Context, userID uuid.UUID, now time.Time) {
 	a.resetIdleTimer()
 
 	if a.mode != game.ModeMultiplayer {
-		if a.soloRec.UserID != userID {
+		a.mu.RLock()
+		owner := a.soloRec.UserID
+		status := a.soloRec.Status
+		a.mu.RUnlock()
+		if owner != userID {
 			return
 		}
-		if a.plugin != nil && a.state != nil && a.soloRec.Status == redisstore.RoomStatusPlaying {
+		if a.plugin != nil && a.state != nil && status == redisstore.RoomStatusPlaying {
 			tr, err := a.plugin.OnPlayerReconnect(a.state, userID, now)
 			if err == nil {
-				a.applyTransition(ctx, tr, now, &userID)
+				_ = a.applyTransition(ctx, tr, now, &userID)
 			}
 		}
 		return
 	}
 
 	// Cancel any pending reconnect grace and all-disconnected timers.
-	if tm, ok := a.graceTimers[userID]; ok {
-		tm.Stop()
-		delete(a.graceTimers, userID)
-	}
+	a.cancelGraceTimer(userID)
 	if a.allDiscTimer != nil {
 		a.allDiscTimer.Stop()
 		a.allDiscTimer = nil
@@ -381,17 +594,19 @@ func (a *Actor) handleUserConnected(ctx context.Context, userID uuid.UUID, now t
 	}
 	seat.TabCount++
 	seat.DisconnectedAt = nil
-	if seat.Status == redisstore.SeatReconnecting {
+	wasReconnecting := seat.Status == redisstore.SeatReconnecting
+	if wasReconnecting {
 		seat.Status = redisstore.SeatConnected
 	}
 	a.players[userID] = seat
 	playing := a.roomRec.Status == redisstore.RoomStatusPlaying
+	active := seat.Status == redisstore.SeatConnected
 	a.mu.Unlock()
 
-	if playing && a.plugin != nil && a.state != nil {
-		tr, err := a.plugin.OnPlayerReconnect(a.state, userID, now)
-		if err == nil {
-			a.applyTransition(ctx, tr, now, nil)
+	if playing && active && wasReconnecting && a.plugin != nil && a.state != nil {
+		if tr, err := a.plugin.OnPlayerReconnect(a.state, userID, now); err == nil {
+			_ = a.applyTransition(ctx, tr, now, nil)
+			a.publishSnapshot(ctx, nil)
 			return
 		}
 	}
@@ -406,12 +621,6 @@ func (a *Actor) handleUserConnected(ctx context.Context, userID uuid.UUID, now t
 func (a *Actor) handleUserDisconnected(ctx context.Context, userID uuid.UUID, now time.Time) {
 	// Solo and daily sessions are exempt from reconnect grace forfeit and all-disconnected abandon timers.
 	if a.mode == game.ModeSolo || a.mode == game.ModeDaily {
-		if a.plugin != nil && a.state != nil && a.soloRec.Status == redisstore.RoomStatusPlaying {
-			tr, err := a.plugin.OnPlayerDisconnect(a.state, userID, now)
-			if err == nil {
-				a.applyTransition(ctx, tr, now, nil)
-			}
-		}
 		return
 	}
 
@@ -435,60 +644,59 @@ func (a *Actor) handleUserDisconnected(ctx context.Context, userID uuid.UUID, no
 		seat.Status = redisstore.SeatReconnecting
 	}
 	a.players[userID] = seat
-	a.maybeMigrateHostLocked()
 	playing := a.roomRec.Status == redisstore.RoomStatusPlaying
 	allDisc := a.allPlayersDisconnectedLocked()
 	a.mu.Unlock()
 
-	// Start per-user reconnect grace timer for multiplayer.
+	// Start per-user reconnect grace timer for multiplayer (do NOT forfeit or migrate host yet).
 	if grace := a.manager.reconnectGrace; grace > 0 {
-		if old, exists := a.graceTimers[userID]; exists {
-			old.Stop()
-		}
-		uid := userID
-		a.graceTimers[userID] = time.AfterFunc(grace, func() {
-			a.EnqueueControl(ControlCommand{
-				Kind:   CtrlGraceExpired,
-				UserID: uid,
-				At:     time.Now().UTC(),
-			})
-		})
+		a.scheduleGraceTimer(userID, grace)
 	}
 
 	// Start all-disconnected mid-match abandon timer for multiplayer.
 	if playing && allDisc && a.allDiscTimer == nil && a.manager.reconnectGrace > 0 {
 		a.allDiscTimer = time.AfterFunc(a.manager.reconnectGrace, func() {
 			a.EnqueueControl(ControlCommand{
-				Kind: CtrlShutdown,
+				Kind: CtrlAbandonAllDisconnected,
 				At:   time.Now().UTC(),
 			})
 		})
-	}
-
-	if playing && a.plugin != nil && a.state != nil {
-		tr, err := a.plugin.OnPlayerDisconnect(a.state, userID, now)
-		if err == nil {
-			a.applyTransition(ctx, tr, now, nil)
-			return
-		}
 	}
 
 	_ = a.checkpointAndBump(ctx)
 	a.publishSnapshot(ctx, nil)
 }
 
-func (a *Actor) handleGraceExpired(ctx context.Context, userID uuid.UUID, now time.Time) {
+func (a *Actor) handleAbandonAllDisconnected(ctx context.Context, now time.Time) {
 	if a.mode != game.ModeMultiplayer {
 		return
 	}
-	delete(a.graceTimers, userID)
+	a.mu.RLock()
+	playing := a.roomRec.Status == redisstore.RoomStatusPlaying
+	allDisc := a.allPlayersDisconnectedLocked()
+	a.mu.RUnlock()
+	if !playing || !allDisc {
+		return
+	}
+	a.abandonMultiplayerMatch(ctx, now)
+}
+
+func (a *Actor) handleGraceExpired(ctx context.Context, userID uuid.UUID, timerSeq uint64, now time.Time) {
+	if a.mode != game.ModeMultiplayer {
+		return
+	}
+	if timerSeq != 0 && a.graceTimerSeqs[userID] != timerSeq {
+		return
+	}
 
 	a.mu.Lock()
 	seat, ok := a.players[userID]
 	if !ok || seat.TabCount > 0 || seat.Status != redisstore.SeatReconnecting {
 		a.mu.Unlock()
+		delete(a.graceTimers, userID)
 		return
 	}
+	delete(a.graceTimers, userID)
 	status := a.roomRec.Status
 	if status == redisstore.RoomStatusPlaying {
 		seat.Status = redisstore.SeatForfeited
@@ -496,23 +704,30 @@ func (a *Actor) handleGraceExpired(ctx context.Context, userID uuid.UUID, now ti
 	} else {
 		delete(a.players, userID)
 	}
-	a.maybeMigrateHostLocked()
+	oldHost := a.roomRec.HostID
+	newHost := a.maybeMigrateHostLocked()
 	remaining := len(a.players)
 	allDisc := a.allPlayersDisconnectedLocked()
 	a.mu.Unlock()
 
+	if newHost != oldHost {
+		a.manager.transferHost(a.code, oldHost, newHost)
+	}
+
 	if status == redisstore.RoomStatusPlaying && a.plugin != nil && a.state != nil {
-		tr, err := a.plugin.OnPlayerDisconnect(a.state, userID, now)
-		if err == nil {
-			a.applyTransition(ctx, tr, now, nil)
+		if tr, err := a.plugin.OnPlayerDisconnect(a.state, userID, now); err == nil {
+			_ = a.applyTransition(ctx, tr, now, nil)
 		}
 		if allDisc {
 			// All multiplayer players disconnected past grace: abandon match cleanly.
-			a.abandonMultiplayerMatch(ctx)
+			a.abandonMultiplayerMatch(ctx, now)
 			return
 		}
 	} else if remaining == 0 {
-		a.handleShutdown(ctx)
+		a.handleShutdown(ctx, false)
+		if a.manager.roomStore != nil {
+			_ = a.manager.roomStore.DeleteRoom(ctx, a.code)
+		}
 		return
 	}
 
@@ -520,32 +735,40 @@ func (a *Actor) handleGraceExpired(ctx context.Context, userID uuid.UUID, now ti
 	a.publishSnapshot(ctx, nil)
 }
 
-func (a *Actor) abandonMultiplayerMatch(ctx context.Context) {
-	a.mu.Lock()
-	a.roomRec.Status = redisstore.RoomStatusPostMatch
-	a.mu.Unlock()
-	_ = a.checkpointAndBump(ctx)
-	a.publishSnapshot(ctx, nil)
+func (a *Actor) abandonMultiplayerMatch(ctx context.Context, now time.Time) {
+	a.mu.RLock()
+	var matchID uuid.UUID
+	if a.roomRec.CurrentMatchID != nil {
+		matchID = *a.roomRec.CurrentMatchID
+	}
+	a.mu.RUnlock()
+
+	if matchID != uuid.Nil && a.manager.stats != nil {
+		if err := a.manager.stats.AbandonMatch(ctx, matchID, now); err != nil {
+			a.logWarn("AbandonMatch failed", "match_id", matchID, "err", err)
+		}
+	}
+	a.handleShutdown(ctx, false)
+	if a.manager.roomStore != nil {
+		_ = a.manager.roomStore.DeleteRoom(ctx, a.code)
+	}
 }
 
 func (a *Actor) handleLeave(ctx context.Context, userID uuid.UUID, now time.Time) bool {
 	if a.mode == game.ModeSolo {
-		a.handleShutdown(ctx)
 		if a.sessionID != nil && a.manager.soloStore != nil {
 			_ = a.manager.soloStore.Delete(ctx, *a.sessionID)
 		}
+		a.handleShutdown(ctx, false)
 		return true
 	}
 	if a.mode == game.ModeDaily {
-		// Daily sessions keep their reservation in PostgreSQL and are exempt from abandon-on-leave.
-		a.handleShutdown(ctx)
-		return true
+		// Daily sessions remain alive in memory and checkpointed in Redis so they are resumable immediately.
+		_ = a.checkpointCurrent(ctx)
+		return false
 	}
 
-	if tm, ok := a.graceTimers[userID]; ok {
-		tm.Stop()
-		delete(a.graceTimers, userID)
-	}
+	a.cancelGraceTimer(userID)
 
 	a.mu.Lock()
 	seat, ok := a.players[userID]
@@ -554,25 +777,31 @@ func (a *Actor) handleLeave(ctx context.Context, userID uuid.UUID, now time.Time
 		return false
 	}
 	status := a.roomRec.Status
-	if status == redisstore.RoomStatusPlaying && (seat.Status == redisstore.SeatConnected || seat.Status == redisstore.SeatReconnecting) {
+	wasActive := seat.Status == redisstore.SeatConnected || seat.Status == redisstore.SeatReconnecting
+	if status == redisstore.RoomStatusPlaying && wasActive {
 		seat.Status = redisstore.SeatForfeited
 		seat.TabCount = 0
 		a.players[userID] = seat
 	} else {
 		delete(a.players, userID)
 	}
-	a.maybeMigrateHostLocked()
+	oldHost := a.roomRec.HostID
+	newHost := a.maybeMigrateHostLocked()
 	remaining := len(a.players)
 	a.mu.Unlock()
 
-	if status == redisstore.RoomStatusPlaying && a.plugin != nil && a.state != nil {
+	if newHost != oldHost {
+		a.manager.transferHost(a.code, oldHost, newHost)
+	}
+
+	if status == redisstore.RoomStatusPlaying && wasActive && a.plugin != nil && a.state != nil {
 		if tr, err := a.plugin.OnPlayerDisconnect(a.state, userID, now); err == nil {
-			a.applyTransition(ctx, tr, now, nil)
+			_ = a.applyTransition(ctx, tr, now, nil)
 		}
 	}
 
 	if remaining == 0 {
-		a.handleShutdown(ctx)
+		a.handleShutdown(ctx, false)
 		if a.manager.roomStore != nil {
 			_ = a.manager.roomStore.DeleteRoom(ctx, a.code)
 		}
@@ -584,27 +813,28 @@ func (a *Actor) handleLeave(ctx context.Context, userID uuid.UUID, now time.Time
 	return false
 }
 
-func (a *Actor) handleKick(ctx context.Context, targetID uuid.UUID, now time.Time) {
+func (a *Actor) handleKick(ctx context.Context, targetID uuid.UUID, now time.Time) error {
 	if a.mode != game.ModeMultiplayer {
-		return
+		return nil
 	}
 	expiresAt := now.Add(KickCooldown)
 	if a.manager.roomStore != nil {
 		if err := a.manager.roomStore.SetKick(ctx, a.code, targetID, expiresAt); err != nil {
 			a.logWarn("SetKick failed", "err", err)
+			return apperr.Wrap(apperr.CodeRedisUnavailable, "failed to record kick", err)
 		}
 	}
 
-	if tm, ok := a.graceTimers[targetID]; ok {
-		tm.Stop()
-		delete(a.graceTimers, targetID)
-	}
+	a.cancelGraceTimer(targetID)
 
 	a.mu.Lock()
 	a.kicks[targetID] = expiresAt
 	seat, ok := a.players[targetID]
+	status := a.roomRec.Status
+	wasActive := false
 	if ok {
-		if a.roomRec.Status == redisstore.RoomStatusPlaying && (seat.Status == redisstore.SeatConnected || seat.Status == redisstore.SeatReconnecting) {
+		wasActive = seat.Status == redisstore.SeatConnected || seat.Status == redisstore.SeatReconnecting
+		if status == redisstore.RoomStatusPlaying && wasActive {
 			seat.Status = redisstore.SeatForfeited
 			seat.TabCount = 0
 			a.players[targetID] = seat
@@ -612,54 +842,73 @@ func (a *Actor) handleKick(ctx context.Context, targetID uuid.UUID, now time.Tim
 			delete(a.players, targetID)
 		}
 	}
-	delete(a.roomRec.SessionScores, targetID)
-	a.maybeMigrateHostLocked()
+	oldHost := a.roomRec.HostID
+	newHost := a.maybeMigrateHostLocked()
 	a.mu.Unlock()
 
-	if a.roomRec.Status == redisstore.RoomStatusPlaying && a.plugin != nil && a.state != nil {
+	if newHost != oldHost {
+		a.manager.transferHost(a.code, oldHost, newHost)
+	}
+
+	if status == redisstore.RoomStatusPlaying && wasActive && a.plugin != nil && a.state != nil {
 		if tr, err := a.plugin.OnPlayerDisconnect(a.state, targetID, now); err == nil {
-			a.applyTransition(ctx, tr, now, nil)
+			_ = a.applyTransition(ctx, tr, now, nil)
 		}
 	}
 
 	_ = a.checkpointAndBump(ctx)
 	a.publishSnapshot(ctx, nil)
+	return nil
 }
 
 func (a *Actor) handleUserDeleted(ctx context.Context, userID uuid.UUID, now time.Time) bool {
 	if a.mode != game.ModeMultiplayer {
-		if a.soloRec.UserID == userID {
-			a.handleShutdown(ctx)
+		a.mu.RLock()
+		owner := a.soloRec.UserID
+		a.mu.RUnlock()
+		if owner == userID {
 			if a.sessionID != nil && a.manager.soloStore != nil {
 				_ = a.manager.soloStore.Delete(ctx, *a.sessionID)
 			}
+			a.handleShutdown(ctx, false)
 			return true
 		}
 		return false
 	}
 
-	if tm, ok := a.graceTimers[userID]; ok {
-		tm.Stop()
-		delete(a.graceTimers, userID)
-	}
-
 	a.mu.Lock()
+	seat, hasSeat := a.players[userID]
+	_, hasProf := a.profiles[userID]
+	_, hasKick := a.kicks[userID]
+	_, hasScore := a.roomRec.SessionScores[userID]
+	if !hasSeat && !hasProf && !hasKick && !hasScore {
+		a.mu.Unlock()
+		return false
+	}
+	wasActive := hasSeat && (seat.Status == redisstore.SeatConnected || seat.Status == redisstore.SeatReconnecting)
+	status := a.roomRec.Status
 	delete(a.players, userID)
 	delete(a.profiles, userID)
 	delete(a.kicks, userID)
 	delete(a.roomRec.SessionScores, userID)
-	a.maybeMigrateHostLocked()
+	oldHost := a.roomRec.HostID
+	newHost := a.maybeMigrateHostLocked()
 	remaining := len(a.players)
 	a.mu.Unlock()
 
-	if a.roomRec.Status == redisstore.RoomStatusPlaying && a.plugin != nil && a.state != nil {
+	a.cancelGraceTimer(userID)
+	if newHost != oldHost {
+		a.manager.transferHost(a.code, oldHost, newHost)
+	}
+
+	if status == redisstore.RoomStatusPlaying && wasActive && a.plugin != nil && a.state != nil {
 		if tr, err := a.plugin.OnPlayerDisconnect(a.state, userID, now); err == nil {
-			a.applyTransition(ctx, tr, now, nil)
+			_ = a.applyTransition(ctx, tr, now, nil)
 		}
 	}
 
 	if remaining == 0 {
-		a.handleShutdown(ctx)
+		a.handleShutdown(ctx, false)
 		if a.manager.roomStore != nil {
 			_ = a.manager.roomStore.DeleteRoom(ctx, a.code)
 		}
@@ -671,11 +920,12 @@ func (a *Actor) handleUserDeleted(ctx context.Context, userID uuid.UUID, now tim
 	return false
 }
 
-func (a *Actor) handleAction(ctx context.Context, cmd ActionCommand) {
+func (a *Actor) handleAction(ctx context.Context, cmd ActionCommand) bool {
 	now := time.Now().UTC()
 	a.resetIdleTimer()
 
 	var err error
+	var stop bool
 	switch cmd.Type {
 	case msgLobbySelectGame:
 		err = a.handleSelectGame(ctx, cmd.UserID, cmd.Payload)
@@ -688,7 +938,7 @@ func (a *Actor) handleAction(ctx context.Context, cmd ActionCommand) {
 	case msgLobbyKick:
 		err = a.handleLobbyKick(ctx, cmd.UserID, cmd.Payload, now)
 	case msgLobbyLeave:
-		a.handleLeave(ctx, cmd.UserID, now)
+		stop = a.handleLeave(ctx, cmd.UserID, now)
 	case msgGameAction:
 		err = a.handleGameAction(ctx, cmd.UserID, cmd.Payload, now)
 	default:
@@ -704,6 +954,7 @@ func (a *Actor) handleAction(ctx context.Context, cmd ActionCommand) {
 		}
 		a.publishError(ctx, &cmd.UserID, code, err.Error())
 	}
+	return stop
 }
 
 func (a *Actor) handleSelectGame(ctx context.Context, userID uuid.UUID, payload json.RawMessage) error {
@@ -731,9 +982,9 @@ func (a *Actor) handleSelectGame(ctx context.Context, userID uuid.UUID, payload 
 		a.mu.Unlock()
 		return apperr.New(apperr.CodeNotHost, "only host can select game")
 	}
-	if a.roomRec.Status != redisstore.RoomStatusLobby {
+	if a.roomRec.Status != redisstore.RoomStatusLobby && a.roomRec.Status != redisstore.RoomStatusPostMatch {
 		a.mu.Unlock()
-		return apperr.New(apperr.CodeInvalidRoomState, "room must be in lobby")
+		return apperr.New(apperr.CodeInvalidRoomState, "room must be in lobby or postmatch")
 	}
 	a.roomRec.SelectedGame = req.GameSlug
 	a.roomRec.GameConfig = validatedCfg
@@ -759,9 +1010,9 @@ func (a *Actor) handleSetReady(ctx context.Context, userID uuid.UUID, payload js
 	}
 
 	a.mu.Lock()
-	if a.roomRec.Status != redisstore.RoomStatusLobby {
+	if a.roomRec.Status != redisstore.RoomStatusLobby && a.roomRec.Status != redisstore.RoomStatusPostMatch {
 		a.mu.Unlock()
-		return apperr.New(apperr.CodeInvalidRoomState, "room must be in lobby")
+		return apperr.New(apperr.CodeInvalidRoomState, "room must be in lobby or postmatch")
 	}
 	seat, ok := a.players[userID]
 	if !ok {
@@ -826,6 +1077,7 @@ func (a *Actor) handleStart(ctx context.Context, userID uuid.UUID, now time.Time
 		}
 
 		a.mu.Lock()
+		prevRec := a.soloRec
 		a.soloRec.Status = redisstore.RoomStatusPlaying
 		a.soloRec.CurrentMatchID = &matchID
 		a.soloRec.CurrentMatchSeed = seed
@@ -833,7 +1085,13 @@ func (a *Actor) handleStart(ctx context.Context, userID uuid.UUID, now time.Time
 		a.soloRec.UpdatedAt = now
 		a.mu.Unlock()
 
-		a.applyTransition(ctx, tr, now, nil)
+		if err := a.applyTransition(ctx, tr, now, nil); err != nil {
+			a.mu.Lock()
+			a.soloRec = prevRec
+			a.mu.Unlock()
+			return err
+		}
+		a.publishSnapshot(ctx, nil)
 		return nil
 	}
 
@@ -856,17 +1114,33 @@ func (a *Actor) handleStart(ctx context.Context, userID uuid.UUID, now time.Time
 		a.mu.Unlock()
 		return apperr.New(apperr.CodeNotFound, "no game selected")
 	}
+	// Promote spectators/forfeited seats before counting active players when starting from postmatch.
+	prevPlayers := make(map[uuid.UUID]redisstore.PlayerSeat, len(a.players))
+	for id, seat := range a.players {
+		prevPlayers[id] = seat
+	}
+	for id, seat := range a.players {
+		if a.roomRec.Status == redisstore.RoomStatusPostMatch && (seat.Status == redisstore.SeatSpectating || seat.Status == redisstore.SeatForfeited) {
+			seat.Status = redisstore.SeatConnected
+			a.players[id] = seat
+		}
+	}
 	activePlayers := a.sortedActivePlayersLocked()
 	meta := plugin.Meta()
 	if len(activePlayers) < meta.MinPlayers || len(activePlayers) > meta.MaxPlayers {
+		a.players = prevPlayers
 		a.mu.Unlock()
 		return apperr.New(apperr.CodePlayerCountOutOfRange, "player count out of range for selected game")
 	}
 	cfg := a.roomRec.GameConfig
+	prevRec := a.roomRec
 	a.mu.Unlock()
 
 	seed, err := game.RandomSeed()
 	if err != nil {
+		a.mu.Lock()
+		a.players = prevPlayers
+		a.mu.Unlock()
 		return err
 	}
 	matchID := uuid.New()
@@ -879,6 +1153,9 @@ func (a *Actor) handleStart(ctx context.Context, userID uuid.UUID, now time.Time
 		Now:     now,
 	})
 	if err != nil {
+		a.mu.Lock()
+		a.players = prevPlayers
+		a.mu.Unlock()
 		return err
 	}
 
@@ -888,15 +1165,19 @@ func (a *Actor) handleStart(ctx context.Context, userID uuid.UUID, now time.Time
 	a.roomRec.CurrentMatchSeed = seed
 	a.roomRec.CurrentMatchStartedAt = &now
 	for id, seat := range a.players {
-		if seat.Status == redisstore.SeatSpectating || seat.Status == redisstore.SeatForfeited {
-			seat.Status = redisstore.SeatConnected
-		}
 		seat.Ready = false
 		a.players[id] = seat
 	}
 	a.mu.Unlock()
 
-	a.applyTransition(ctx, tr, now, nil)
+	if err := a.applyTransition(ctx, tr, now, nil); err != nil {
+		a.mu.Lock()
+		a.roomRec = prevRec
+		a.players = prevPlayers
+		a.mu.Unlock()
+		return err
+	}
+	a.publishSnapshot(ctx, nil)
 	return nil
 }
 
@@ -940,9 +1221,9 @@ func (a *Actor) handleLobbyKick(ctx context.Context, actorID uuid.UUID, payload 
 		return apperr.New(apperr.CodeInvalidRoomState, "not a multiplayer room")
 	}
 	var req struct {
-		TargetUserID uuid.UUID `json:"target_user_id"`
+		UserID uuid.UUID `json:"user_id"`
 	}
-	if err := json.Unmarshal(payload, &req); err != nil || req.TargetUserID == uuid.Nil {
+	if err := json.Unmarshal(payload, &req); err != nil || req.UserID == uuid.Nil {
 		return apperr.New(apperr.CodeInvalidRequest, "invalid kick payload")
 	}
 	a.mu.RLock()
@@ -951,11 +1232,10 @@ func (a *Actor) handleLobbyKick(ctx context.Context, actorID uuid.UUID, payload 
 	if hostID != actorID {
 		return apperr.New(apperr.CodeNotHost, "only host can kick players")
 	}
-	if req.TargetUserID == actorID {
+	if req.UserID == actorID {
 		return apperr.New(apperr.CodeCannotKickSelf, "cannot kick yourself")
 	}
-	a.handleKick(ctx, req.TargetUserID, now)
-	return nil
+	return a.handleKick(ctx, req.UserID, now)
 }
 
 func (a *Actor) handleGameAction(ctx context.Context, userID uuid.UUID, payload json.RawMessage, now time.Time) error {
@@ -966,7 +1246,7 @@ func (a *Actor) handleGameAction(ctx context.Context, userID uuid.UUID, payload 
 		a.mu.RLock()
 		seat, ok := a.players[userID]
 		a.mu.RUnlock()
-		if !ok || (seat.Status != redisstore.SeatConnected && seat.Status != redisstore.SeatReconnecting) {
+		if !ok || seat.Status != redisstore.SeatConnected {
 			return apperr.New(apperr.CodeForbidden, "spectators cannot submit game actions")
 		}
 	}
@@ -978,11 +1258,10 @@ func (a *Actor) handleGameAction(ctx context.Context, userID uuid.UUID, payload 
 	if err != nil {
 		return err
 	}
-	a.applyTransition(ctx, tr, now, &userID)
-	return nil
+	return a.applyTransition(ctx, tr, now, &userID)
 }
 
-func (a *Actor) applyTransition(ctx context.Context, tr game.Transition, now time.Time, _ *uuid.UUID) {
+func (a *Actor) applyTransition(ctx context.Context, tr game.Transition, now time.Time, _ *uuid.UUID) error {
 	// SkipCheckpoint transitions never overwrite durable state, never increment seq,
 	// never write Redis, and publish events with Ephemeral: true.
 	if tr.SkipCheckpoint {
@@ -992,11 +1271,11 @@ func (a *Actor) applyTransition(ctx context.Context, tr game.Transition, now tim
 		if tr.NextTickAt != nil {
 			a.nextTickAt = tr.NextTickAt
 		}
-		return
+		return nil
 	}
 
 	if a.plugin == nil {
-		return
+		return nil
 	}
 
 	var matchBytes []byte
@@ -1004,10 +1283,16 @@ func (a *Actor) applyTransition(ctx context.Context, tr game.Transition, now tim
 		b, err := a.plugin.MarshalState(tr.State)
 		if err != nil {
 			a.logWarn("MarshalState failed", "err", err)
-			a.publishError(ctx, nil, apperr.CodeInternalError, "failed to serialize game state")
-			return
+			err = apperr.New(apperr.CodeInternalError, "failed to serialize game state")
+			a.publishError(ctx, nil, apperr.CodeInternalError, err.Error())
+			return err
 		}
 		matchBytes = b
+	}
+
+	nextTick := tr.NextTickAt
+	if nextTick == nil && tr.State != nil && !tr.Finished {
+		nextTick = a.plugin.NextTickAt(tr.State)
 	}
 
 	// Build candidate record and checkpoint before committing in-memory state.
@@ -1023,15 +1308,16 @@ func (a *Actor) applyTransition(ctx context.Context, tr game.Transition, now tim
 
 		if a.manager.roomStore != nil {
 			if err := a.manager.roomStore.SaveCheckpoint(ctx, nextRec, playersCopy, matchBytes); err != nil {
-				a.publishError(ctx, nil, apperr.CodeRedisUnavailable, "state persistence unavailable")
-				return
+				ae := apperr.Wrap(apperr.CodeRedisUnavailable, "state persistence unavailable", err)
+				a.publishError(ctx, nil, apperr.CodeRedisUnavailable, ae.Message)
+				return ae
 			}
 		}
 
 		a.mu.Lock()
 		a.roomRec = nextRec
 		a.state = tr.State
-		a.nextTickAt = tr.NextTickAt
+		a.nextTickAt = nextTick
 		a.mu.Unlock()
 	} else {
 		a.mu.RLock()
@@ -1042,15 +1328,16 @@ func (a *Actor) applyTransition(ctx context.Context, tr game.Transition, now tim
 
 		if a.manager.soloStore != nil {
 			if err := a.manager.soloStore.SaveCheckpoint(ctx, nextRec, matchBytes); err != nil {
-				a.publishError(ctx, nil, apperr.CodeRedisUnavailable, "state persistence unavailable")
-				return
+				ae := apperr.Wrap(apperr.CodeRedisUnavailable, "state persistence unavailable", err)
+				a.publishError(ctx, nil, apperr.CodeRedisUnavailable, ae.Message)
+				return ae
 			}
 		}
 
 		a.mu.Lock()
 		a.soloRec = nextRec
 		a.state = tr.State
-		a.nextTickAt = tr.NextTickAt
+		a.nextTickAt = nextTick
 		a.mu.Unlock()
 	}
 
@@ -1062,6 +1349,7 @@ func (a *Actor) applyTransition(ctx context.Context, tr game.Transition, now tim
 	if tr.Finished {
 		a.finishMatch(ctx, now)
 	}
+	return nil
 }
 
 func (a *Actor) finishMatch(ctx context.Context, now time.Time) {
@@ -1082,6 +1370,7 @@ func (a *Actor) finishMatch(ctx context.Context, now time.Time) {
 		cfg       json.RawMessage
 		startedAt time.Time
 		playDate  string
+		deltas    map[uuid.UUID]int
 	)
 	if a.mode == game.ModeMultiplayer {
 		if a.roomRec.CurrentMatchID != nil {
@@ -1101,12 +1390,36 @@ func (a *Actor) finishMatch(ctx context.Context, now time.Time) {
 		}
 		activeCount := len(result.Players)
 		if activeCount >= 2 {
-			deltas := ComputeSessionDeltas(result.Players, activeCount)
+			deltas = ComputeSessionDeltas(result.Players, activeCount)
 			for uid, d := range deltas {
-				a.roomRec.SessionScores[uid] += d
+				if _, exists := a.players[uid]; exists {
+					a.roomRec.SessionScores[uid] += d
+				}
 			}
 		}
 		a.roomRec.Status = redisstore.RoomStatusPostMatch
+		for id, seat := range a.players {
+			if seat.Status == redisstore.SeatSpectating {
+				if seat.TabCount > 0 {
+					seat.Status = redisstore.SeatConnected
+				} else {
+					seat.Status = redisstore.SeatReconnecting
+				}
+				seat.Ready = false
+				a.players[id] = seat
+			} else if seat.Status == redisstore.SeatForfeited {
+				if seat.TabCount > 0 {
+					seat.Status = redisstore.SeatConnected
+					seat.Ready = false
+					a.players[id] = seat
+				} else {
+					delete(a.players, id)
+				}
+			} else {
+				seat.Ready = false
+				a.players[id] = seat
+			}
+		}
 	} else {
 		if a.soloRec.CurrentMatchID != nil {
 			matchID = *a.soloRec.CurrentMatchID
@@ -1123,7 +1436,16 @@ func (a *Actor) finishMatch(ctx context.Context, now time.Time) {
 		}
 		playDate = a.soloRec.PlayDate
 		if len(result.UsedIDs) > 0 {
-			a.soloRec.SeenIDs = append(a.soloRec.SeenIDs, result.UsedIDs...)
+			seen := make(map[string]struct{}, len(a.soloRec.SeenIDs))
+			for _, id := range a.soloRec.SeenIDs {
+				seen[id] = struct{}{}
+			}
+			for _, id := range result.UsedIDs {
+				if _, dup := seen[id]; !dup {
+					seen[id] = struct{}{}
+					a.soloRec.SeenIDs = append(a.soloRec.SeenIDs, id)
+				}
+			}
 		}
 		a.soloRec.Status = redisstore.RoomStatusPostMatch
 		a.soloRec.UpdatedAt = now
@@ -1131,9 +1453,14 @@ func (a *Actor) finishMatch(ctx context.Context, now time.Time) {
 	a.nextTickAt = nil
 	a.mu.Unlock()
 
+	if deltas == nil {
+		deltas = map[uuid.UUID]int{}
+	}
+
 	var streaks map[uuid.UUID]int
+	persisted := false
 	if a.manager.stats != nil {
-		out, err := a.manager.stats.FinishMatch(ctx, stats.FinishMatchInput{
+		in := stats.FinishMatchInput{
 			MatchID:    matchID,
 			GameSlug:   gameSlug,
 			Mode:       a.mode,
@@ -1144,34 +1471,52 @@ func (a *Actor) finishMatch(ctx context.Context, now time.Time) {
 			FinishedAt: now,
 			PlayDate:   playDate,
 			Result:     result,
-		})
+		}
+		out, err := a.manager.stats.FinishMatch(ctx, in)
 		if err != nil {
-			a.logWarn("stats FinishMatch failed", "match_id", matchID, "err", err)
+			// Single immediate retry for transient serialization/network errors.
+			out, err = a.manager.stats.FinishMatch(ctx, in)
+		}
+		if err != nil {
+			if a.logger != nil {
+				a.logger.Error("stats FinishMatch failed", "match_id", matchID, "err", err)
+			}
+			a.publishError(ctx, nil, apperr.CodeInternalError, "failed to persist match stats")
 		} else {
 			streaks = out.PersonalStreaks
+			persisted = out.Persisted
 		}
 	}
 
-	_ = a.checkpointAndBump(ctx)
+	if err := a.checkpointAndBump(ctx); err != nil {
+		a.logWarn("postmatch checkpointAndBump failed", "match_id", matchID, "err", err)
+	}
 
 	payload := map[string]any{
-		"match_id":       matchID,
-		"game_slug":      gameSlug,
-		"mode":           a.mode,
-		"result":         result,
-		"session_scores": a.sessionScoresCopy(),
+		"match_id":             matchID,
+		"game_slug":            gameSlug,
+		"mode":                 a.mode,
+		"result":               result,
+		"session_scores":       a.sessionScoresCopy(),
+		"session_scores_delta": deltas,
+		"persisted":            persisted,
 	}
+	nowMs := time.Now().UTC().UnixMilli()
+	seq := a.currentSeq()
 	msgBytes, err := json.Marshal(serverEnvelope{
-		Type:    msgMatchFinished,
-		Payload: payload,
+		Type:        msgMatchFinished,
+		Payload:     payload,
+		Seq:         seq,
+		ServerNowMs: nowMs,
 	})
 	if err == nil && a.manager.pubsub != nil {
 		_ = a.manager.pubsub.PublishEnvelope(ctx, a.channel, redisstore.Envelope{
-			Seq:             a.currentSeq(),
+			Seq:             seq,
 			PersonalStreaks: streaks,
 			Message:         msgBytes,
 		})
 	}
+	a.publishSnapshot(ctx, nil)
 }
 
 func (a *Actor) checkpointCurrent(ctx context.Context) error {
@@ -1250,15 +1595,15 @@ func (a *Actor) checkpointAndBump(ctx context.Context) error {
 	return nil
 }
 
-func (a *Actor) maybeMigrateHostLocked() {
+func (a *Actor) maybeMigrateHostLocked() uuid.UUID {
+	oldHost := a.roomRec.HostID
 	if a.mode != game.ModeMultiplayer {
-		return
+		return oldHost
 	}
-	cur, ok := a.players[a.roomRec.HostID]
+	// Do not migrate host while they are connected or within reconnect grace.
+	cur, ok := a.players[oldHost]
 	if ok && (cur.Status == redisstore.SeatConnected || cur.Status == redisstore.SeatReconnecting) {
-		if cur.Status == redisstore.SeatConnected {
-			return
-		}
+		return oldHost
 	}
 
 	pick := func(allowed func(redisstore.PlayerSeat) bool) (uuid.UUID, bool) {
@@ -1281,25 +1626,27 @@ func (a *Actor) maybeMigrateHostLocked() {
 	// Prefer connected active players (lowest JoinSeq), then reconnecting active players.
 	if next, ok := pick(func(s redisstore.PlayerSeat) bool { return s.Status == redisstore.SeatConnected }); ok {
 		a.roomRec.HostID = next
-		return
+		return next
 	}
 	if next, ok := pick(func(s redisstore.PlayerSeat) bool { return s.Status == redisstore.SeatReconnecting }); ok {
 		a.roomRec.HostID = next
-		return
+		return next
 	}
 	if a.roomRec.Status == redisstore.RoomStatusPlaying {
 		if next, ok := pick(func(s redisstore.PlayerSeat) bool {
 			return (s.Status == redisstore.SeatSpectating || s.Status == redisstore.SeatForfeited) && s.TabCount > 0
 		}); ok {
 			a.roomRec.HostID = next
-			return
+			return next
 		}
 		if next, ok := pick(func(s redisstore.PlayerSeat) bool {
 			return s.Status == redisstore.SeatSpectating || s.Status == redisstore.SeatForfeited
 		}); ok {
 			a.roomRec.HostID = next
+			return next
 		}
 	}
+	return a.roomRec.HostID
 }
 
 func (a *Actor) allPlayersDisconnectedLocked() bool {
@@ -1307,6 +1654,9 @@ func (a *Actor) allPlayersDisconnectedLocked() bool {
 		return true
 	}
 	for _, seat := range a.players {
+		if seat.Status == redisstore.SeatSpectating || seat.Status == redisstore.SeatForfeited {
+			continue
+		}
 		if seat.TabCount > 0 {
 			return false
 		}
@@ -1340,14 +1690,44 @@ func (a *Actor) sortedActivePlayersLocked() []game.MatchPlayer {
 	return out
 }
 
+func (a *Actor) viewerIDForSeatLocked(viewerID uuid.UUID) uuid.UUID {
+	if a.mode != game.ModeMultiplayer || viewerID == uuid.Nil {
+		return viewerID
+	}
+	if a.roomRec.Status != redisstore.RoomStatusPlaying {
+		return viewerID
+	}
+	seat, ok := a.players[viewerID]
+	if !ok || seat.Status == redisstore.SeatSpectating || seat.Status == redisstore.SeatForfeited {
+		return uuid.Nil
+	}
+	return viewerID
+}
+
 func (a *Actor) SnapshotFor(viewerID uuid.UUID) (*RoomSnapshot, string) {
+	resCh := make(chan snapshotResult, 1)
+	a.EnqueueControl(ControlCommand{
+		Kind:   CtrlSnapshot,
+		UserID: viewerID,
+		SnapCh: resCh,
+	})
+	select {
+	case res := <-resCh:
+		return res.snap, res.channel
+	case <-a.done:
+		return a.snapshotForLocked(viewerID)
+	}
+}
+
+func (a *Actor) snapshotForLocked(viewerID uuid.UUID) (*RoomSnapshot, string) {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
 
 	nowMs := time.Now().UTC().UnixMilli()
+	effectiveViewer := a.viewerIDForSeatLocked(viewerID)
 	var gameState json.RawMessage
 	if a.plugin != nil && a.state != nil {
-		if view, err := a.plugin.ViewForPlayer(a.state, viewerID); err == nil {
+		if view, err := a.plugin.ViewForPlayer(a.state, effectiveViewer); err == nil {
 			gameState = view
 		}
 	}
@@ -1425,10 +1805,12 @@ func (a *Actor) publishSnapshot(ctx context.Context, targetUserID *uuid.UUID) {
 	if targetUserID != nil {
 		viewer = *targetUserID
 	}
-	snap, channel := a.SnapshotFor(viewer)
+	snap, channel := a.snapshotForLocked(viewer)
 	msgBytes, err := json.Marshal(serverEnvelope{
-		Type:    msgRoomSnapshot,
-		Payload: snap,
+		Type:        msgRoomSnapshot,
+		Payload:     snap,
+		Seq:         snap.Seq,
+		ServerNowMs: snap.ServerNowMs,
 	})
 	if err != nil {
 		return
@@ -1445,30 +1827,37 @@ func (a *Actor) publishGameState(ctx context.Context) {
 		return
 	}
 	a.mu.RLock()
-	targets := make([]uuid.UUID, 0, len(a.players)+1)
+	type viewTarget struct {
+		target uuid.UUID
+		viewer uuid.UUID
+	}
+	targets := make([]viewTarget, 0, len(a.players)+1)
 	if a.mode != game.ModeMultiplayer {
-		targets = append(targets, a.soloRec.UserID)
+		targets = append(targets, viewTarget{target: a.soloRec.UserID, viewer: a.soloRec.UserID})
 	} else {
 		for id := range a.players {
-			targets = append(targets, id)
+			targets = append(targets, viewTarget{target: id, viewer: a.viewerIDForSeatLocked(id)})
 		}
 	}
 	seq := a.currentSeqLocked()
 	a.mu.RUnlock()
 
-	for _, uid := range targets {
-		view, err := a.plugin.ViewForPlayer(a.state, uid)
+	nowMs := time.Now().UTC().UnixMilli()
+	for _, vt := range targets {
+		view, err := a.plugin.ViewForPlayer(a.state, vt.viewer)
 		if err != nil {
 			continue
 		}
 		msgBytes, err := json.Marshal(serverEnvelope{
-			Type:    msgGameState,
-			Payload: view,
+			Type:        msgGameState,
+			Payload:     view,
+			Seq:         seq,
+			ServerNowMs: nowMs,
 		})
 		if err != nil {
 			continue
 		}
-		u := uid
+		u := vt.target
 		_ = a.manager.pubsub.PublishEnvelope(ctx, a.channel, redisstore.Envelope{
 			Seq:          seq,
 			TargetUserID: &u,
@@ -1481,15 +1870,18 @@ func (a *Actor) publishEvent(ctx context.Context, evt game.RoomEvent, ephemeral 
 	if a.manager.pubsub == nil {
 		return
 	}
+	seq := a.currentSeq()
 	msgBytes, err := json.Marshal(serverEnvelope{
-		Type:    msgGameEvent,
-		Payload: evt,
+		Type:        msgGameEvent,
+		Payload:     evt,
+		Seq:         seq,
+		ServerNowMs: time.Now().UTC().UnixMilli(),
 	})
 	if err != nil {
 		return
 	}
 	_ = a.manager.pubsub.PublishEnvelope(ctx, a.channel, redisstore.Envelope{
-		Seq:          a.currentSeq(),
+		Seq:          seq,
 		Ephemeral:    ephemeral,
 		TargetUserID: evt.TargetUserID,
 		Message:      msgBytes,
@@ -1500,18 +1892,21 @@ func (a *Actor) publishError(ctx context.Context, targetUserID *uuid.UUID, code 
 	if a.manager.pubsub == nil {
 		return
 	}
+	seq := a.currentSeq()
 	msgBytes, err := json.Marshal(serverEnvelope{
 		Type: msgError,
 		Payload: map[string]string{
 			"code":    string(code),
 			"message": message,
 		},
+		Seq:         seq,
+		ServerNowMs: time.Now().UTC().UnixMilli(),
 	})
 	if err != nil {
 		return
 	}
 	_ = a.manager.pubsub.PublishEnvelope(ctx, a.channel, redisstore.Envelope{
-		Seq:          a.currentSeq(),
+		Seq:          seq,
 		Ephemeral:    true,
 		TargetUserID: targetUserID,
 		Message:      msgBytes,
@@ -1548,10 +1943,17 @@ func (a *Actor) Channel() string {
 	return a.channel
 }
 
+func (a *Actor) OwnerID() uuid.UUID {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	if a.mode != game.ModeMultiplayer {
+		return a.soloRec.UserID
+	}
+	return a.roomRec.HostID
+}
+
 func (a *Actor) logWarn(msg string, args ...any) {
 	if a.logger != nil {
 		a.logger.Warn(msg, args...)
 	}
 }
-
-var _ = errors.Is

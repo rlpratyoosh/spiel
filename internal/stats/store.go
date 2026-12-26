@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
 	"time"
 
 	"github.com/google/uuid"
@@ -138,7 +139,7 @@ func (s *Store) AbandonDailyIfMissing(ctx context.Context, userID uuid.UUID, gam
 
 	tag, err := tx.Exec(ctx, `
 		UPDATE daily_completions
-		SET status = 'abandoned'
+		SET score = 0, status = 'abandoned'
 		WHERE user_id = $1 AND game_slug = $2 AND play_date = $3::date AND match_id = $4 AND status = 'in_progress'`,
 		userID, gameSlug, playDate, matchID)
 	if err != nil {
@@ -157,6 +158,24 @@ func (s *Store) AbandonDailyIfMissing(ctx context.Context, userID uuid.UUID, gam
 
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("commit abandon daily tx: %w", err)
+	}
+	return nil
+}
+
+func (s *Store) AbandonMatch(ctx context.Context, matchID uuid.UUID, finishedAt time.Time) error {
+	if s == nil || s.pool == nil {
+		return errors.New("stats store not initialized")
+	}
+	if finishedAt.IsZero() {
+		finishedAt = time.Now().UTC()
+	}
+	_, err := s.pool.Exec(ctx, `
+		UPDATE matches
+		SET status = 'abandoned', finished_at = $2
+		WHERE id = $1 AND status = 'in_progress'`,
+		matchID, finishedAt.UTC())
+	if err != nil {
+		return fmt.Errorf("abandon match %s: %w", matchID, err)
 	}
 	return nil
 }
@@ -269,8 +288,15 @@ func (s *Store) FinishMatch(ctx context.Context, in FinishMatchInput) (FinishMat
 		hasPlayDate = true
 	}
 
+	// Lock players in deterministic user_id order to prevent 40P01 deadlocks across concurrent matches.
+	orderedPlayers := make([]game.PlayerResult, len(in.Result.Players))
+	copy(orderedPlayers, in.Result.Players)
+	sort.Slice(orderedPlayers, func(i, j int) bool {
+		return orderedPlayers[i].UserID.String() < orderedPlayers[j].UserID.String()
+	})
+
 	personalStreaks := make(map[uuid.UUID]int, len(surviving))
-	for _, p := range in.Result.Players {
+	for _, p := range orderedPlayers {
 		if !surviving[p.UserID] {
 			continue
 		}
@@ -457,7 +483,7 @@ func (s *Store) GetUserStats(ctx context.Context, userID uuid.UUID, todayUTC str
 	}
 	defer statRows.Close()
 
-	var statsList []GameStatRow
+	statsList := make([]GameStatRow, 0)
 	for statRows.Next() {
 		var row GameStatRow
 		var lastDaily *time.Time
@@ -519,6 +545,9 @@ func (s *Store) GetUserStats(ctx context.Context, userID uuid.UUID, todayUTC str
 	if err := dailyOnlyRows.Err(); err != nil {
 		return nil, nil, fmt.Errorf("iterate daily-only statuses: %w", err)
 	}
+	sort.Slice(statsList, func(i, j int) bool {
+		return statsList[i].GameSlug < statsList[j].GameSlug
+	})
 
 	matchRows, err := s.pool.Query(ctx, `
 		SELECT m.id,
@@ -541,7 +570,7 @@ func (s *Store) GetUserStats(ctx context.Context, userID uuid.UUID, todayUTC str
 	}
 	defer matchRows.Close()
 
-	var recent []RecentMatchRow
+	recent := make([]RecentMatchRow, 0)
 	for matchRows.Next() {
 		var row RecentMatchRow
 		if err := matchRows.Scan(
@@ -592,7 +621,9 @@ func (s *Store) GetLeaderboard(ctx context.Context, gameSlug string) ([]Leaderbo
 	defer rows.Close()
 
 	entries := make([]LeaderboardEntry, 0)
-	rank := 1
+	pos := 0
+	currentRank := 0
+	var prevScore, prevWins, prevStreak int
 	for rows.Next() {
 		var e LeaderboardEntry
 		if err := rows.Scan(
@@ -607,8 +638,14 @@ func (s *Store) GetLeaderboard(ctx context.Context, gameSlug string) ([]Leaderbo
 		); err != nil {
 			return nil, fmt.Errorf("scan leaderboard entry: %w", err)
 		}
-		e.Rank = rank
-		rank++
+		pos++
+		if pos == 1 || e.BestScore != prevScore || e.Wins != prevWins || e.BestStreak != prevStreak {
+			currentRank = pos
+			prevScore = e.BestScore
+			prevWins = e.Wins
+			prevStreak = e.BestStreak
+		}
+		e.Rank = currentRank
 		entries = append(entries, e)
 	}
 	if err := rows.Err(); err != nil {

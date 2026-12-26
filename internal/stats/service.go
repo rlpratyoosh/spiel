@@ -11,8 +11,6 @@ import (
 	"spiel/internal/game"
 )
 
-var ErrNotImplemented = errors.New("not implemented")
-
 type ReserveDailyInput struct {
 	UserID    uuid.UUID
 	GameSlug  string
@@ -62,10 +60,7 @@ func NewService(store *Store, registry *game.Registry) *Service {
 
 func (s *Service) FinishMatch(ctx context.Context, in FinishMatchInput) (FinishMatchOutput, error) {
 	if s == nil || s.store == nil {
-		return FinishMatchOutput{
-			Persisted:       true,
-			PersonalStreaks: map[uuid.UUID]int{},
-		}, nil
+		return FinishMatchOutput{}, errors.New("stats store not initialized")
 	}
 	if in.MergeExtra == nil && s.registry != nil {
 		if plugin, ok := s.registry.Get(in.GameSlug); ok {
@@ -73,6 +68,13 @@ func (s *Service) FinishMatch(ctx context.Context, in FinishMatchInput) (FinishM
 		}
 	}
 	return s.store.FinishMatch(ctx, in)
+}
+
+func (s *Service) AbandonMatch(ctx context.Context, matchID uuid.UUID, finishedAt time.Time) error {
+	if s == nil || s.store == nil {
+		return errors.New("stats store not initialized")
+	}
+	return s.store.AbandonMatch(ctx, matchID, finishedAt)
 }
 
 func (s *Service) ReserveDaily(ctx context.Context, in ReserveDailyInput) (ReserveDailyResult, error) {

@@ -33,16 +33,22 @@ func (m *Manager) StartOrResumeSolo(ctx context.Context, user auth.User, slug st
 		return nil, apperr.New(apperr.CodeUnsupportedMode, "game does not support daily mode")
 	}
 
+	if mode == game.ModeDaily {
+		// Daily runs ignore client-supplied config to enforce uniform leaderboard defaults.
+		defaultCfg, err := plugin.ValidateConfig(json.RawMessage(`{}`))
+		if err != nil {
+			return nil, apperr.New(apperr.CodeInvalidConfig, err.Error())
+		}
+		now := time.Now().UTC()
+		return m.startOrResumeDaily(ctx, user, plugin, slug, defaultCfg, now)
+	}
+
 	validatedCfg, err := plugin.ValidateConfig(rawConfig)
 	if err != nil {
 		return nil, apperr.New(apperr.CodeInvalidConfig, err.Error())
 	}
 
 	now := time.Now().UTC()
-
-	if mode == game.ModeDaily {
-		return m.startOrResumeDaily(ctx, user, plugin, slug, validatedCfg, now)
-	}
 
 	// Non-daily solo cap enforcement.
 	m.mu.Lock()
@@ -114,19 +120,31 @@ func (m *Manager) StartOrResumeSolo(ctx context.Context, user auth.User, slug st
 	}
 
 	m.mu.Lock()
+	if m.shuttingDown {
+		m.mu.Unlock()
+		if m.soloStore != nil {
+			_ = m.soloStore.Delete(ctx, sessionID)
+		}
+		return nil, apperr.New(apperr.CodeInvalidRoomState, "server shutting down")
+	}
+	if len(m.solosByUser[user.ID]) >= MaxSoloSessions {
+		m.mu.Unlock()
+		if m.soloStore != nil {
+			_ = m.soloStore.Delete(ctx, sessionID)
+		}
+		return nil, apperr.New(apperr.CodeTooManySessions, "maximum active solo sessions reached")
+	}
 	m.solos[sessionID] = actor
 	m.trackSoloLocked(user.ID, sessionID)
+	actor.start(m.baseCtx)
 	m.mu.Unlock()
 
-	actor.start(m.baseCtx)
 	return &SoloStartResult{
 		SessionID: sessionID,
 		Resumed:   false,
 	}, nil
 }
 
-// startOrResumeDaily reserves or resumes a daily challenge, returning
-// daily_already_completed, daily_abandoned, or a resumed session handle.
 func (m *Manager) startOrResumeDaily(ctx context.Context, user auth.User, plugin game.Plugin, slug string, validatedCfg json.RawMessage, now time.Time) (*SoloStartResult, error) {
 	playDate := now.UTC().Format("2006-01-02")
 	sessionID := uuid.New()
@@ -203,9 +221,16 @@ func (m *Manager) startOrResumeDaily(ctx context.Context, user auth.User, plugin
 			AvatarColor: user.AvatarColor,
 		}
 		m.mu.Lock()
+		if m.shuttingDown {
+			m.mu.Unlock()
+			if m.soloStore != nil {
+				_ = m.soloStore.Delete(ctx, sessionID)
+			}
+			return nil, apperr.New(apperr.CodeInvalidRoomState, "server shutting down")
+		}
 		m.solos[sessionID] = actor
-		m.mu.Unlock()
 		actor.start(m.baseCtx)
+		m.mu.Unlock()
 		return &SoloStartResult{
 			SessionID: sessionID,
 			Resumed:   false,
@@ -232,6 +257,11 @@ func (m *Manager) startOrResumeDaily(ctx context.Context, user auth.User, plugin
 			return nil, apperr.Wrap(apperr.CodeRedisUnavailable, "failed to verify daily session state", existsErr)
 		}
 		if bothExist {
+			if _, live := m.GetSoloActor(res.ExistingMatchID); !live {
+				if err := m.recoverSolo(ctx, res.ExistingMatchID, now); err != nil {
+					return nil, err
+				}
+			}
 			return &SoloStartResult{
 				SessionID: res.ExistingMatchID,
 				Resumed:   true,
@@ -251,21 +281,23 @@ func (m *Manager) JoinSolo(ctx context.Context, sessionID uuid.UUID, user auth.U
 	if !ok {
 		return nil, "", apperr.New(apperr.CodeRoomNotFound, "session not found")
 	}
-	actor.mu.Lock()
-	if actor.soloRec.UserID != user.ID {
-		actor.mu.Unlock()
-		return nil, "", apperr.New(apperr.CodeForbidden, "not session owner")
-	}
-	actor.profiles[user.ID] = playerProfile{
-		UserID:      user.ID,
-		Username:    user.Username,
-		DisplayName: user.DisplayName,
-		AvatarColor: user.AvatarColor,
-	}
-	actor.mu.Unlock()
 
-	snap, ch := actor.SnapshotFor(user.ID)
-	return snap, ch, nil
+	resCh := make(chan joinResult, 1)
+	actor.EnqueueControl(ControlCommand{
+		Kind:   CtrlJoin,
+		UserID: user.ID,
+		User:   user,
+		At:     time.Now().UTC(),
+		JoinCh: resCh,
+	})
+	select {
+	case res := <-resCh:
+		return res.snap, res.channel, res.err
+	case <-actor.done:
+		return nil, "", apperr.New(apperr.CodeRoomNotFound, "session closed")
+	case <-ctx.Done():
+		return nil, "", ctx.Err()
+	}
 }
 
 func (m *Manager) GetSoloActor(sessionID uuid.UUID) (*Actor, bool) {

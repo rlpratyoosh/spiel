@@ -10,8 +10,6 @@ import (
 	"spiel/internal/apperr"
 )
 
-var ErrNotImplemented = errors.New("not implemented")
-
 type Client struct {
 	rdb *redis.Client
 }

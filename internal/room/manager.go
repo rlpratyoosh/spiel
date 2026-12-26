@@ -85,7 +85,7 @@ func (m *Manager) CreateRoom(ctx context.Context, host auth.User) (string, error
 		}
 	}
 	if code == "" {
-		return "", apperr.New(apperr.CodeInternalError, "failed to allocate unique room code")
+		return "", apperr.New(apperr.CodeRedisUnavailable, "failed to allocate unique room code")
 	}
 
 	seat := redisstore.PlayerSeat{
@@ -119,11 +119,18 @@ func (m *Manager) CreateRoom(ctx context.Context, host auth.User) (string, error
 		}
 		return "", apperr.New(apperr.CodeInvalidRoomState, "server shutting down")
 	}
+	if len(m.hostedByUser[host.ID]) >= MaxHostedRooms {
+		m.mu.Unlock()
+		if m.roomStore != nil {
+			_ = m.roomStore.DeleteRoom(ctx, code)
+		}
+		return "", apperr.New(apperr.CodeTooManyRooms, "maximum hosted rooms reached")
+	}
 	m.rooms[code] = actor
 	m.trackHostedLocked(host.ID, code)
+	actor.start(m.baseCtx)
 	m.mu.Unlock()
 
-	actor.start(m.baseCtx)
 	return code, nil
 }
 
@@ -157,43 +164,34 @@ func (m *Manager) JoinRoom(ctx context.Context, code string, user auth.User) (*R
 		return nil, "", apperr.New(apperr.CodeRoomNotFound, "room not found")
 	}
 
-	now := time.Now().UTC()
-	actor.mu.Lock()
-	if exp, kicked := actor.kicks[user.ID]; kicked && exp.After(now) {
-		actor.mu.Unlock()
-		return nil, "", apperr.New(apperr.CodeKickedCooldown, "you were recently kicked from this room")
+	resCh := make(chan joinResult, 1)
+	actor.EnqueueControl(ControlCommand{
+		Kind:   CtrlJoin,
+		UserID: user.ID,
+		User:   user,
+		At:     time.Now().UTC(),
+		JoinCh: resCh,
+	})
+	select {
+	case res := <-resCh:
+		return res.snap, res.channel, res.err
+	case <-actor.done:
+		return nil, "", apperr.New(apperr.CodeRoomNotFound, "room closed")
+	case <-ctx.Done():
+		return nil, "", ctx.Err()
 	}
+}
 
-	actor.profiles[user.ID] = playerProfile{
-		UserID:      user.ID,
-		Username:    user.Username,
-		DisplayName: user.DisplayName,
-		AvatarColor: user.AvatarColor,
+func (m *Manager) RollbackJoin(code string, userID uuid.UUID) {
+	actor, ok := m.GetRoomActor(code)
+	if !ok {
+		return
 	}
-
-	if _, exists := actor.players[user.ID]; !exists {
-		if len(actor.players) >= MaxRoomOccupancy {
-			actor.mu.Unlock()
-			return nil, "", apperr.New(apperr.CodeRoomFull, "room is full")
-		}
-		status := redisstore.SeatConnected
-		if actor.roomRec.Status == redisstore.RoomStatusPlaying {
-			status = redisstore.SeatSpectating
-		}
-		actor.players[user.ID] = redisstore.PlayerSeat{
-			UserID:  user.ID,
-			Status:  status,
-			JoinSeq: actor.roomRec.NextJoinSeq,
-		}
-		actor.roomRec.NextJoinSeq++
-	}
-	actor.mu.Unlock()
-
-	if err := actor.checkpointCurrent(ctx); err != nil {
-		return nil, "", apperr.Wrap(apperr.CodeRedisUnavailable, "failed to save join state", err)
-	}
-	snap, ch := actor.SnapshotFor(user.ID)
-	return snap, ch, nil
+	actor.EnqueueControl(ControlCommand{
+		Kind:   CtrlRollbackJoin,
+		UserID: userID,
+		At:     time.Now().UTC(),
+	})
 }
 
 func (m *Manager) GetRoomActor(code string) (*Actor, bool) {
@@ -252,7 +250,6 @@ func (m *Manager) Shutdown(ctx context.Context) error {
 	done := make(chan struct{})
 	go func() {
 		m.actorWG.Wait()
-		m.statsWG.Wait()
 		close(done)
 	}()
 
@@ -273,6 +270,23 @@ func (m *Manager) trackHostedLocked(userID uuid.UUID, code string) {
 		m.hostedByUser[userID] = set
 	}
 	set[code] = struct{}{}
+}
+
+func (m *Manager) transferHost(code string, oldHostID, newHostID uuid.UUID) {
+	if oldHostID == newHostID {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if set, ok := m.hostedByUser[oldHostID]; ok {
+		delete(set, code)
+		if len(set) == 0 {
+			delete(m.hostedByUser, oldHostID)
+		}
+	}
+	if newHostID != uuid.Nil {
+		m.trackHostedLocked(newHostID, code)
+	}
 }
 
 func (m *Manager) unregisterRoom(code string, hostID uuid.UUID) {

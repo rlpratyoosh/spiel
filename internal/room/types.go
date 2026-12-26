@@ -51,20 +51,40 @@ type ControlKind int
 
 const (
 	CtrlTick ControlKind = iota
+	CtrlJoin
+	CtrlRollbackJoin
+	CtrlSnapshot
 	CtrlUserConnected
 	CtrlUserDisconnected
 	CtrlGraceExpired
+	CtrlAbandonAllDisconnected
 	CtrlLeave
 	CtrlKick
 	CtrlUserDeleted
 	CtrlShutdown
 )
 
+type joinResult struct {
+	snap       *RoomSnapshot
+	channel    string
+	newlyAdded bool
+	err        error
+}
+
+type snapshotResult struct {
+	snap    *RoomSnapshot
+	channel string
+}
+
 type ControlCommand struct {
-	Kind   ControlKind
-	UserID uuid.UUID
-	At     time.Time
-	Done   chan error
+	Kind      ControlKind
+	UserID    uuid.UUID
+	User      auth.User
+	At        time.Time
+	TimerSeq  uint64
+	JoinCh    chan joinResult
+	SnapCh    chan snapshotResult
+	Done      chan error
 }
 
 type PlayerSnapshot struct {
@@ -140,7 +160,6 @@ type Manager struct {
 	roomIdleTTL    time.Duration
 	logger         *slog.Logger
 	actorWG        sync.WaitGroup
-	statsWG        sync.WaitGroup
 	baseCtx        context.Context
 	baseCancel     context.CancelFunc
 }

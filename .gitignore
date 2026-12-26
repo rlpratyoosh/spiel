@@ -1,2 +1,11 @@
 .workflow/
 .keel.json
+/spiel
+*.test
+*.out
+coverage.txt
+coverage.html
+.env
+.env.*
+tmp/
+.DS_Store

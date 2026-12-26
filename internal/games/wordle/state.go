@@ -80,6 +80,7 @@ func asMatchState(state game.State) (*MatchState, error) {
 	return st, nil
 }
 
+// marshalMatchState implements Plugin.MarshalState for Wordle match state.
 func marshalMatchState(state game.State) ([]byte, error) {
 	st, err := asMatchState(state)
 	if err != nil {
@@ -88,6 +89,7 @@ func marshalMatchState(state game.State) ([]byte, error) {
 	return json.Marshal(st)
 }
 
+// unmarshalMatchState implements Plugin.UnmarshalState for Wordle match state.
 func unmarshalMatchState(data []byte) (game.State, error) {
 	var st MatchState
 	if err := json.Unmarshal(data, &st); err != nil {

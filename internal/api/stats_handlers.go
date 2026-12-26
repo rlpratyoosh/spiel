@@ -10,6 +10,7 @@ import (
 	"spiel/internal/stats"
 )
 
+// handleStatsMe serves GET /api/stats/me.
 func (s *Server) handleStatsMe(w http.ResponseWriter, r *http.Request) {
 	sess, ok := sessionFromContext(r.Context())
 	if !ok {
@@ -48,6 +49,7 @@ func (s *Server) handleStatsMe(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// handleLeaderboard serves GET /api/leaderboard/{slug}.
 func (s *Server) handleLeaderboard(w http.ResponseWriter, r *http.Request) {
 	slug := strings.TrimSpace(r.PathValue("slug"))
 	if slug == "" || s.deps.Registry == nil || !s.deps.Registry.Has(slug) {

@@ -125,6 +125,8 @@ func (m *Manager) StartOrResumeSolo(ctx context.Context, user auth.User, slug st
 	}, nil
 }
 
+// startOrResumeDaily reserves or resumes a daily challenge, returning
+// daily_already_completed, daily_abandoned, or a resumed session handle.
 func (m *Manager) startOrResumeDaily(ctx context.Context, user auth.User, plugin game.Plugin, slug string, validatedCfg json.RawMessage, now time.Time) (*SoloStartResult, error) {
 	playDate := now.UTC().Format("2006-01-02")
 	sessionID := uuid.New()

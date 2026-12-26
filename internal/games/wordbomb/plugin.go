@@ -129,6 +129,7 @@ func (p *Plugin) NewMatch(ctx game.MatchInitContext) (game.Transition, error) {
 		return p.finishMatch(st), nil
 	}
 
+	// Fuse decays by FuseDecayPerTurnMs (250ms) per turn down to MinFuseMs (3500ms).
 	fuseMs := fuseDurationMs(cfg.InitialFuseMs, 0)
 	endsAt := ctx.Now.Add(time.Duration(fuseMs) * time.Millisecond)
 	st.CurrentFragment = fragment

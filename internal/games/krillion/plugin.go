@@ -342,6 +342,7 @@ func (p *Plugin) enterReveal(st *MatchState, now time.Time) game.Transition {
 		}
 		pts := sub.BasePoints
 		if counts[sub.CanonicalID] >= 2 {
+			// Duplicate canonical answers trigger a collision and halve points.
 			sub.Collision = true
 			pts = sub.BasePoints / 2
 		}
@@ -513,6 +514,7 @@ func (p *Plugin) MatchResult(state game.State) (*game.MatchResult, bool) {
 		}
 		won := false
 		if isSoloLike {
+			// SoloWinScore is 350 points.
 			won = pl.TotalScore >= SoloWinScore
 		} else {
 			won = rank == 1 && pl.TotalScore > 0

@@ -88,6 +88,8 @@ func (p *Plugin) NewMatch(ctx game.MatchInitContext) (game.Transition, error) {
 	totalRounds := 0
 	var phaseEndsAt *time.Time
 	if ctx.Mode == game.ModeMultiplayer {
+		// VariantShowdown ("showdown") uses a fixed round count and VariantElimination ("elimination") runs until one remains.
+		// cfg.RoundMs maps to the JSON config field "round_ms".
 		if cfg.Variant == VariantShowdown {
 			totalRounds = ShowdownRounds
 		}

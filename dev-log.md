@@ -124,3 +124,29 @@
   - Krillion MatchAnswer measures rune length on the normalized candidate string (<6 exact, 6..10 dist <=1, >=11 dist <=2), protects deep_cut and krillion tiers as exact-only, and breaks ties by exact over fuzzy, shortest distance, lowest points, and lexicographically smallest canonical_id.
   - Krillion Plugin ignores client config in ModeDaily, enforces preview rejection, 120-byte raw answer cap, 750ms cooldown (rate_limited), and 8-attempt cap via TargetUserID private events, applies integer floor halving on colliding canonical_id points during reveal, supports solo next_round early advance, sets solo/daily win threshold to score >= 350, and strictly omits all canonical IDs, canonical names, aliases, answer pools, and other players' submitted text from view.go and MatchResult.
   - Left internal/games/register.go unchanged with existing placeholders because registry wiring belongs to milestone m5.
+
+## m5: Word Bomb, Higher/Lower plugins, and registry
+
+- **Role:** dev
+- **Summary:** Implemented milestone m5: Word Bomb plugin (with deterministic 2- and 3-letter fragment index, fuse decay, burned words, typing updates with SkipCheckpoint, bonus alphabet checklist, and solo extra stats), Higher/Lower plugin (with same-deck pairing, single-deck solo chaining, hidden Item B values until reveal, exact ties, Showdown/Elimination modes, and deck exhaustion reshuffle), and registered all four real plugins (higherlower, krillion, wordbomb, wordle) in internal/games/register.go. Build, go vet, and m5 race tests pass.
+- **Key Files:**
+  - `internal/games/wordbomb/config.go`: Word Bomb config schema, validation, fuse decay formula, and 21/26-letter alphabet checklist helpers
+  - `internal/games/wordbomb/index.go`: Deterministic startup-precomputed 2- and 3-letter FragmentIndex and PickFragment fallback (minCandidates -> 5 -> 1 -> exhausted)
+  - `internal/games/wordbomb/state.go`: Word Bomb MatchState, PlayerState, PCG uint64 RNG state persistence, and JSON MarshalState/UnmarshalState helpers
+  - `internal/games/wordbomb/view.go`: Word Bomb MatchView and PlayerView projection with checklist status and live typing drafts, without seed fields
+  - `internal/games/wordbomb/plugin.go`: Word Bomb game.Plugin implementation handling submit_word, typing (SkipCheckpoint: true), timeouts, bonus lives, disconnect forfeits, ranking, and best_word_streak MergeExtraStats
+  - `internal/games/higherlower/config.go`: Higher/Lower config schema and validation for variant (showdown/elimination), deck (mixed or deck ID), and round_ms (5000..20000)
+  - `internal/games/higherlower/state.go`: Higher/Lower MatchState, RoundPair, PlayerState, PCG uint64 RNG state persistence, and JSON MarshalState/UnmarshalState helpers
+  - `internal/games/higherlower/view.go`: Higher/Lower MatchView projection using omitempty to hide Item B value and opponent choices until reveal phase, without seed fields
+  - `internal/games/higherlower/plugin.go`: Higher/Lower game.Plugin implementation with same-deck pairing, solo chaining, deck exhaustion reshuffle, exact ties (>= / <=), next_round, Showdown and Elimination scoring/ranking, and disconnect handling
+  - `internal/games/register.go`: Registers higherlower, krillion, wordbomb, and wordle real plugins in RegisterAll and removes placeholderPlugin
+- **Contracts & Decisions:**
+  - Word Bomb uses math/rand/v2 PCG seeded solely from ctx.Seed and persists RNGState1/RNGState2 uint64 fields in MatchState for deterministic recovery; no crypto/rand or time.Now calls.
+  - Word Bomb fuse duration uses max(3500, initial_fuse_ms - turn_index * 250); typing drafts are sanitized to printable ASCII capped at 64 chars and emitted with SkipCheckpoint: true.
+  - Word Bomb bonus checklist supports 21-letter (excluding Q, V, X, Y, Z) and 26-letter alphabets, resets when completed even if at max lives (3), and tracks burned words across eliminated players.
+  - Word Bomb Solo Survival sets HasWinCondition=false and maintains user_game_stats.extra.best_word_streak via MergeExtraStats; dictionary exhaustion ends the match cleanly with surviving players tied at rank 1.
+  - Word Bomb BuildFragmentIndex handles empty or nil datasets gracefully so RegisterAll works in architecture tests with empty dataset bundles.
+  - Higher/Lower enforces same-deck pairing (A.id != B.id) in mixed and single-deck modes, chains Item B to Item A only in single-deck Solo Endless, and reshuffles exhausted decks excluding the previous item to prevent back-to-back repeats.
+  - Higher/Lower hides Item B value via omitempty pointer during playing phase, reveals it in reveal/finished phases, treats exact ties as correct (>= / <=), and rejects picks with elapsed_ms > round_ms as timeouts (0 pts).
+  - Higher/Lower Showdown (10 rounds) and Elimination use 100 + floor(50 * max(0, round_ms - elapsed_ms) / round_ms) scoring; Elimination implements sudden death when all active players miss in the same round.
+  - games.RegisterAll registers all four production plugins (higherlower, krillion, wordbomb, wordle) with no cross-plugin or forbidden core package imports.

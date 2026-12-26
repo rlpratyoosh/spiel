@@ -1,0 +1,78 @@
+{
+  "build_cmd": "CGO_ENABLED=0 go build -o /tmp/spiel ./cmd/spiel",
+  "lint_cmd": "go vet -tags=\"integration e2e\" ./...",
+  "test_compile_cmd": "go test -tags=\"integration e2e\" -run=^$ ./...",
+  "full_test_cmd": "go test -race -tags=\"integration e2e\" ./...",
+  "milestones": [
+    {
+      "id": 1,
+      "tag": "m1",
+      "title": "Core config, error codes, PostgreSQL, and Redis stores",
+      "test_cmd": "go test -race -tags=integration ./tests/unit/config/... ./tests/unit/arch/... ./tests/integration/db/... ./tests/integration/redis/...",
+      "commit_summary": "add config errors db and redis stores"
+    },
+    {
+      "id": 2,
+      "tag": "m2",
+      "title": "Authentication, rate limiting, revocations, and CLI",
+      "test_cmd": "go test -race -tags=\"integration e2e\" ./tests/unit/auth/... ./tests/integration/auth/... ./tests/e2e/cli/...",
+      "commit_summary": "add auth hashing ratelimit and user cli"
+    },
+    {
+      "id": 3,
+      "tag": "m3",
+      "title": "Static datasets, loaders, and startup validation",
+      "test_cmd": "go test -race ./tests/unit/dataset/...",
+      "commit_summary": "add static datasets and loader validation"
+    },
+    {
+      "id": 4,
+      "tag": "m4",
+      "title": "Wordle and Krillion game plugins",
+      "test_cmd": "go test -race ./tests/unit/games/wordle/... ./tests/unit/games/krillion/...",
+      "commit_summary": "implement wordle and krillion plugins"
+    },
+    {
+      "id": 5,
+      "tag": "m5",
+      "title": "Word Bomb, Higher/Lower plugins, and registry",
+      "test_cmd": "go test -race ./tests/unit/games/wordbomb/... ./tests/unit/games/higherlower/... ./tests/unit/arch/...",
+      "commit_summary": "implement wordbomb higherlower and registry"
+    },
+    {
+      "id": 6,
+      "tag": "m6",
+      "title": "Stats persistence, room actors, and recovery",
+      "test_cmd": "go test -race -tags=integration ./tests/unit/room/... ./tests/integration/stats/... ./tests/integration/room/... ./tests/unit/arch/...",
+      "commit_summary": "add stats persistence room actors recovery"
+    },
+    {
+      "id": 7,
+      "tag": "m7",
+      "title": "WebSocket hub, HTTP API server, and serve CLI",
+      "test_cmd": "go test -race -tags=e2e ./tests/unit/ws/... ./tests/unit/api/... ./tests/e2e/api/... ./tests/unit/arch/...",
+      "commit_summary": "add websocket hub http api and serve cli"
+    },
+    {
+      "id": 8,
+      "tag": "m8",
+      "title": "Embedded platform shell UI and hub components",
+      "test_cmd": "go test -race ./tests/unit/web/...",
+      "commit_summary": "add embedded web shell and hub components"
+    },
+    {
+      "id": 9,
+      "tag": "m9",
+      "title": "Per-game frontend plugins and bespoke themes",
+      "test_cmd": "go test -race ./tests/unit/web/... ./tests/unit/api/...",
+      "commit_summary": "add four game frontend plugins and themes"
+    },
+    {
+      "id": 10,
+      "tag": "m10",
+      "title": "Full-stack E2E game verification and UI guide",
+      "test_cmd": "go test -race -tags=\"integration e2e\" ./tests/e2e/... ./tests/unit/arch/... ./tests/unit/web/...",
+      "commit_summary": "add full stack e2e tests and ui checklist"
+    }
+  ]
+}

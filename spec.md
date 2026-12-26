@@ -59,7 +59,7 @@ Spiel Server (Single Go Binary, go:embed UI + Static Datasets)
 2. **Zero Secret Leakage & Disclosure Boundaries:** Game plugins **must** project state through `ViewForPlayer(state, playerID)` before anything touches the network.
    * **Permanent Non-Disclosure (Krillion):** Krillion answer pools, valid answers, top-tier answers, and other players' submitted answer strings must **never** be serialized to clients or persisted in PostgreSQL (`matches`, `match_players`), HTTP responses, WebSocket frames, share summaries, or logs -- during a round, after a round, or after match end.
    * **Pre-Reveal Secrecy (Wordle & Higher/Lower):** Hidden targets (Wordle solution word, Higher/Lower hidden Item B numeric value) must never be serialized to a viewer before their explicit reveal condition defined in Section 8.
-3. **Single-Writer Room Concurrency & Backpressure:** Each active room runs a dedicated goroutine (actor) consuming actions and ticks sequentially from bounded channels (`actionCh`, capacity `256`, plus a dedicated high-priority `controlCh` for ticks, disconnects, leaves, and shutdown). No two goroutines mutate the same match state concurrently. If `actionCh` is full, excess client `game.action` intents are dropped non-blocking with a WebSocket `error` (`actor_overloaded`); ticks, disconnects, and lifecycle control signals are never dropped.
+3. **Single-Writer Room Concurrency & Backpressure:** Each active room runs a dedicated goroutine (actor) consuming actions and ticks sequentially from bounded channels (`actionCh`, capacity `256`, plus a dedicated high-priority `controlCh` for ticks, disconnects, `lobby.leave`, auth revocations, and shutdown; other `lobby.*` messages share `actionCh`). No two goroutines mutate the same match state concurrently. If `actionCh` is full, excess client intents are dropped non-blocking with a WebSocket `error` (`actor_overloaded`); ticks, disconnects, leaves, revocations, and lifecycle control signals are never dropped.
 4. **Strict Plugin Isolation:** Core packages (`internal/room`, `internal/ws`, `internal/api`, `internal/stats`) must never import any concrete game package or branch on a game slug. All game behavior flows strictly through the `game.Plugin` interface.
 5. **Bounded Memory:** Dictionaries, substring indexes, and static datasets are loaded read-only into memory once at startup and shared safely across all rooms without per-room copies.
 6. **Snapshot Determinism:** Any per-match PRNG state derived from `ctx.Seed` must live inside plugin `State` and be serialized by `MarshalState` / `UnmarshalState` so checkpoints and server restarts preserve exact determinism.
@@ -88,9 +88,9 @@ Spiel reads environment variables directly (no implicit `.env` auto-loading).
 
 **Startup Validation (Fail Fast):**
 
-* `spiel serve` validates all environment variables before opening listeners: `SPIEL_DATABASE_URL`, `SPIEL_REDIS_URL`, and `SPIEL_DAILY_SALT` (`>= 32` UTF-8 bytes) must be non-empty; `SPIEL_DB_MAX_CONNS` must be within `2..25`; all duration variables must be strictly positive; `SPIEL_BASE_URL` must be a valid `http://` or `https://` URL without path/query.
+* `spiel serve` validates all environment variables before opening listeners: `SPIEL_DATABASE_URL`, `SPIEL_REDIS_URL`, and `SPIEL_DAILY_SALT` (`>= 32` UTF-8 bytes) must be non-empty; `SPIEL_DB_MAX_CONNS` must be within `2..25`; all duration variables must be strictly positive; `SPIEL_BASE_URL` must be a valid `http://` or `https://` URL without path, query, or fragment.
 * If `SPIEL_BASE_URL` uses `https://` while `SPIEL_SECURE_COOKIES=false`, log a prominent startup warning.
-* When `SPIEL_TRUST_PROXY=true`, `SPIEL_REAL_IP_HEADER` must resolve to a single valid IP (`netip.ParseAddr` after trimming); multi-value headers (such as comma-separated `X-Forwarded-For`) or malformed values are ignored with a warning and fall back to the socket `RemoteAddr`.
+* When `SPIEL_TRUST_PROXY=true`, per-request extraction of `SPIEL_REAL_IP_HEADER` (validated per request, not at startup) must resolve to a single valid IP (`netip.ParseAddr` after trimming); multi-value headers (such as comma-separated `X-Forwarded-For`) or malformed values are ignored with a warning and fall back to the socket `RemoteAddr`.
 
 ---
 
@@ -103,22 +103,24 @@ Every game lives in `internal/games/<slug>/` and implements `game.Plugin`:
 ```go
 type Plugin interface {
     // Static metadata rendered by the lobby & game picker
-    Meta() Metadata // Slug, Name, Tagline, MinPlayers, MaxPlayers, SupportsSolo, SupportsDaily, ThemeSlug
+    Meta() Metadata // Slug, Name, Tagline, MinPlayers, MaxPlayers, SupportsSolo, SupportsDaily, SoloHasWinCondition, ThemeSlug
 
     // Declarative lobby settings rendered dynamically by the core UI
     ConfigSchema() []ConfigField // e.g., round_seconds, lives, mode ("showdown"|"elimination")
     ValidateConfig(raw json.RawMessage) (json.RawMessage, error)
 
     // Lifecycle & state transitions (pure/deterministic given seed & clock)
-    NewMatch(ctx MatchInitContext) (State, error) // Seed, Players, Mode (solo|daily|multiplayer), Config
+    NewMatch(ctx MatchInitContext) (Transition, error) // Seed, Players, Mode (solo|daily|multiplayer), Config, SeenIDs
     HandleAction(state State, playerID uuid.UUID, action Action, now time.Time) (Transition, error)
     OnTick(state State, now time.Time) (Transition, error)
-    OnPlayerDisconnect(state State, playerID uuid.UUID, now time.Time) (Transition, error) // Called once on forfeit (grace expiry or explicit leave)
+    NextTickAt(state State) *time.Time // Returns next pending timer deadline, or nil if untimed/finished
+    OnPlayerDisconnect(state State, playerID uuid.UUID, now time.Time) (Transition, error) // Called once on forfeit (grace expiry, kick mid-match, delete, or explicit leave)
     OnPlayerReconnect(state State, playerID uuid.UUID, now time.Time) (Transition, error)  // Called on any reconnect; plugin checks its forfeited flag
 
-    // Wire projection & completion
+    // Wire projection, completion & game-agnostic extra stats
     ViewForPlayer(state State, viewerID uuid.UUID) (json.RawMessage, error) // viewerID == uuid.Nil for spectators
     MatchResult(state State) (*MatchResult, bool)                           // Returns final scores/winners once finished
+    MergeExtraStats(existing json.RawMessage, playerStats json.RawMessage) (json.RawMessage, error) // Merges spoiler-free per-game fields into user_game_stats.extra
 
     // Serialization for Redis snapshot persistence
     MarshalState(state State) ([]byte, error)
@@ -132,8 +134,10 @@ type RoomEvent struct {
 }
 
 type MatchResult struct {
-    Players []PlayerResult  `json:"players"`           // Sorted by Rank ascending
-    Summary json.RawMessage `json:"summary,omitempty"` // Spoiler-free aggregate metadata (never contains Krillion answers)
+    Players         []PlayerResult  `json:"players"`           // Sorted by Rank ascending
+    HasWinCondition bool            `json:"has_win_condition"` // True for win/loss matches; false for endless solo runs
+    Summary         json.RawMessage `json:"summary,omitempty"` // Spoiler-free aggregate metadata (never contains Krillion answers)
+    UsedIDs         []string        `json:"-"`                 // Server-internal only (e.g., Wordle word or Krillion prompt IDs for solo replay); never serialized to clients or PostgreSQL
 }
 
 type PlayerResult struct {
@@ -145,9 +149,11 @@ type PlayerResult struct {
 }
 ```
 
-* **`Transition`** carries: updated `State`, optional `NextTickAt *time.Time` (so turnless/event-driven games like Wordle don't spin timers unnecessarily), optional lightweight `Events []RoomEvent` (e.g., sound/animation cues like `bomb_exploded`, `round_advance`, `invalid_answer`), a `SkipCheckpoint bool` flag (set for ephemeral high-frequency events like Word Bomb live typing so full match state is not rewritten to Redis), and a `Finished bool` flag.
+* **`Transition`** carries: updated `State`, optional `NextTickAt *time.Time` (so turnless/event-driven games like Wordle don't spin timers unnecessarily), optional lightweight `Events []RoomEvent` (e.g., sound/animation cues like `bomb_exploded`, `round_advance`, `invalid_answer`), a `SkipCheckpoint bool` flag (set for ephemeral high-frequency events like Word Bomb live typing so full match state is not rewritten to Redis; transitions with `SkipCheckpoint: true` must **not** mutate durable match state or increment the durable actor `seq` used for subscribe-before-snapshot replay), and a `Finished bool` flag.
+* **Timer Scheduling Contract:** `NewMatch` returns `(Transition, error)` so initial state, events, and `NextTickAt` are produced atomically at match start. Every `OnTick` call must return the next pending `NextTickAt` even when no deadline has elapsed yet (and `nil` only when no timer is active, e.g., untimed Wordle or finished match). After `UnmarshalState` during restart recovery, the actor invokes `OnTick(state, now)` (repeating while `NextTickAt != nil && !NextTickAt.After(now)` and `!Finished`) to advance overdue timers and schedule the resulting `NextTickAt` (or `plugin.NextTickAt(state)` if unchanged).
+* **Stats & Extra-Stats Contract:** `MatchResult.HasWinCondition` and `Plugin.MergeExtraStats` keep `internal/stats` strictly game-agnostic (zero branching on `game_slug`). `MergeExtraStats` receives the user's existing `user_game_stats.extra` JSON object (or `{}`) and the player's spoiler-free `PlayerResult.Stats` JSON object, returning the updated `extra` JSON object to persist (plugins without custom `extra` fields return `existing` unchanged).
 * **Event Recipient Filtering:** `RoomEvent.TargetUserID` is carried only in the server-side Pub/Sub routing envelope, never exposed as a target leak to clients. When `TargetUserID != nil`, WebSocket fan-out **must** deliver the frame solely to authenticated connections matching that `user_id` (never to other players or spectators).
-* **PRNG & Disconnect Contract:** Plugins must seed any per-match PRNG solely from `ctx.Seed` and store PRNG state inside `State`. Plugins track per-player `forfeited` status internally: `OnPlayerDisconnect` marks a player forfeited (called once after `SPIEL_RECONNECT_GRACE` expires or on explicit `lobby.leave` mid-match), while `OnPlayerReconnect` lets an in-grace seat resume play seamlessly or keeps a post-forfeit player viewing as a spectator until the next match.
+* **PRNG & Disconnect Contract:** Plugins must seed any per-match PRNG solely from `ctx.Seed` and store PRNG state inside `State`. Plugins track per-player `forfeited` status internally: `OnPlayerDisconnect` marks a player forfeited (called once after `SPIEL_RECONNECT_GRACE` expires, on mid-match kick/user deletion, or on explicit `lobby.leave` mid-match), while `OnPlayerReconnect` lets an in-grace seat resume play seamlessly or keeps a post-forfeit player viewing as a spectator until the next match.
 * **Registration:** A single bootstrap file (`internal/games/register.go`) registers enabled plugins into `game.Registry`. Removing or adding a game is a one-line change.
 
 ### 4.2 Frontend Plugin Contract (`web/games/<slug>/`)
@@ -177,11 +183,11 @@ export default {
 ## 5. Authentication, Authorization & Security
 
 * **CLI-Only Account Provisioning:**
-* `spiel user add --username <name> [--display-name "<label>"] [--admin]` (no-echo TTY password prompt; requires `SPIEL_DATABASE_URL`)
-* `spiel user passwd --username <name>` (revokes all active sessions for that user in PostgreSQL and publishes revocation to `spiel:auth:revocations` if `SPIEL_REDIS_URL` is configured)
-* `spiel user delete --username <name>` (cascades user history in PostgreSQL and publishes revocation to `spiel:auth:revocations` if `SPIEL_REDIS_URL` is configured)
+* `spiel user add --username <name> [--display-name "<label>"] [--admin]` (no-echo TTY password prompt; requires `SPIEL_DATABASE_URL`; `display_name` defaults to `username` and must be `1..64` UTF-8 characters; `avatar_color` is assigned deterministically from a fixed accessible palette derived from `username`)
+* `spiel user passwd --username <name>` (no-echo TTY password prompt; revokes all active sessions for that user in PostgreSQL and publishes revocation to `spiel:auth:revocations` if `SPIEL_REDIS_URL` is configured)
+* `spiel user delete --username <name>` (cascades user history in PostgreSQL and publishes revocation `{ user_id, reason: "delete" }` to `spiel:auth:revocations` if `SPIEL_REDIS_URL` is configured)
 * `spiel user list` (requires `SPIEL_DATABASE_URL`)
-* Note: `spiel user` commands require only `SPIEL_DATABASE_URL`; when `SPIEL_REDIS_URL` is also set, `passwd` and `delete` notify the running server immediately to terminate live WebSockets (otherwise the server also revalidates session existence in PostgreSQL periodically every `30s` and on every reconnect).
+* Note: `spiel user` commands require only `SPIEL_DATABASE_URL`; when `SPIEL_REDIS_URL` is also set, `passwd` and `delete` notify the running server immediately to terminate live WebSockets and clean up active rooms/solo sessions (otherwise the server also revalidates session and user existence with `expires_at > NOW()` in PostgreSQL periodically every `30s` and on every reconnect).
 
 
 * **Password Hashing & Login Hardening:**
@@ -190,24 +196,26 @@ export default {
 * **Constant-time unknown-user defense:** When `username` does not exist, run Argon2id verification against a precomputed dummy hash (using the same cost parameters and semaphore) before returning generic `401 Unauthorized` (`invalid_credentials`) to prevent username enumeration via timing.
 
 
-* **Sessions:** 32 bytes from `crypto/rand`, base64url encoded, stored as `SHA-256` hash in PostgreSQL `sessions`. Cookie flags: `HttpOnly; SameSite=Lax; Path=/` (plus `Secure` when `SPIEL_SECURE_COOKIES=true`).
-* **Active WebSocket Revocation:** The server tracks active WebSocket connections indexed by `session_token_hash` and `user_id`, and subscribes to Redis channel `spiel:auth:revocations`.
+* **Sessions:** 32 bytes from `crypto/rand`, base64url encoded, stored as `SHA-256` hash in PostgreSQL `sessions`. Cookie name: `spiel_session`; flags: `HttpOnly; SameSite=Lax; Path=/` (plus `Secure` when `SPIEL_SECURE_COOKIES=true`).
+* **Active WebSocket Revocation & Deleted-User Cleanup:** The server tracks active WebSocket connections indexed by `session_token_hash` and `user_id`, and subscribes to Redis channel `spiel:auth:revocations`.
 * `POST /api/auth/logout` immediately closes all active WebSocket connections tied to that session (`4001 session_revoked`).
 * Receiving a `passwd` or `delete` revocation on `spiel:auth:revocations` immediately closes all active WebSocket connections for that `user_id` (`4001 session_revoked`).
+* When `reason == "delete"` (or when `30s` session revalidation discovers the user row no longer exists), the server also dispatches a control message to every affected solo and multiplayer actor: owned solo/daily Redis sessions are terminated and deleted immediately; in multiplayer rooms, the user is removed/forfeited and their `session_scores` entry is dropped as specified in Section 7.
 
 
 * **CSRF & WebSocket Origin Security:**
-* All mutating `/api/*` endpoints require `X-Requested-With: spiel`.
-* `GET /ws` requires a valid session cookie (`401 Unauthorized` if missing/invalid/expired) and strictly validates the `Origin` header before upgrading: missing, empty, or `"null"` `Origin` headers are rejected with `403 Forbidden` (`invalid_origin`). Both `Origin` and `SPIEL_BASE_URL` are parsed and must match exactly on case-insensitive `scheme`, `hostname`, and **effective port** (`80` for `http`, `443` for `https` when omitted).
+* All mutating `/api/*` endpoints require `X-Requested-With: spiel` (missing or mismatched header returns `403 Forbidden` with code `forbidden`).
+* `GET /ws` requires a valid session cookie (`401 Unauthorized` if missing/invalid/expired), requires exactly one of `room` or `solo` query parameters (`400 Bad Request` with `invalid_request` if both or neither are supplied), and strictly validates the `Origin` header before upgrading: missing, empty, or `"null"` `Origin` headers are rejected with `403 Forbidden` (`invalid_origin`). Both `Origin` and `SPIEL_BASE_URL` are parsed and must match exactly on case-insensitive `scheme`, `hostname`, and **effective port** (`80` for `http`, `443` for `https` when omitted).
 * `GET /ws?solo={session_id}` additionally verifies that the authenticated session's `user_id` owns `session_id`, returning `403 Forbidden` on mismatch and `404 Not Found` if missing/expired.
 
 
 * **Rate Limiting & Resource Caps:**
-* Bounded per-IP token bucket on `POST /api/auth/login` (5 req/min, burst 10), capped at `10,000` tracked IPs with idle eviction after `10m`.
-* Per-connection WebSocket message throttling (20 msgs/sec, max 16 KiB frame size) and per-user caps (`5` active hosted rooms, `3` concurrent WebSocket tabs per room or solo session; a 4th tab is rejected with `429` / `too_many_connections`).
+* Bounded per-IP token bucket on `POST /api/auth/login` (5 req/min, burst 10), capped at `10,000` tracked IPs with idle eviction after `10m`; if full with no idle entries to drop, evict the least-recently-seen entry (LRU).
+* Per-connection WebSocket limits: frames `> 16 KiB` close the connection with `1009 Message Too Big`; message rates `> 20 msgs/sec` drop excess messages with WebSocket `error` (`rate_limited`).
+* Per-user caps: `5` active hosted rooms (`429 Too Many Requests`, `too_many_rooms`), `5` active non-daily solo sessions (`429 Too Many Requests`, `too_many_sessions`, protecting Redis `noeviction` memory), and `3` concurrent WebSocket tabs per room or solo session (a 4th tab is rejected with `429 Too Many Requests` / `too_many_connections`).
 
 
-* **Security Headers:** `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, and strict CSP: `default-src 'self'; connect-src 'self' <ws-origin-from-SPIEL_BASE_URL>; img-src 'self' data:; style-src 'self'; script-src 'self'; base-uri 'none'; frame-ancestors 'none'` (using only the exact derived `ws://` or `wss://` origin of `SPIEL_BASE_URL`, never wildcard `ws:` or `wss:`).
+* **Security Headers:** `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, and strict CSP: `default-src 'self'; connect-src 'self' <ws-origin-from-SPIEL_BASE_URL>; img-src 'self' data:; style-src 'self'; script-src 'self'; base-uri 'none'; frame-ancestors 'none'` (using only the exact derived `ws://` or `wss://` origin of `SPIEL_BASE_URL`, never wildcard `ws:` or `wss:`). Note that `style-src 'self'` blocks inline `style="..."` attributes and `<style>` tags; dynamic styling in JS must use classes/stylesheets rather than `setAttribute('style', ...)`.
 
 ---
 
@@ -220,32 +228,38 @@ Embedded idempotent SQL migrations run automatically on startup via `schema_migr
 * **`users`:** `id UUID PK`, `username TEXT UNIQUE NOT NULL` (`^[a-z0-9._-]{2,32}$`), `display_name TEXT NOT NULL`, `avatar_color TEXT NOT NULL`, `password_hash TEXT NOT NULL`, `role TEXT NOT NULL DEFAULT 'user' CHECK (role IN ('admin','user'))` *(reserved for future web admin features; V1 provisioning is CLI-only)*, `created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`.
 * **`sessions`:** `token_hash BYTEA PK`, `user_id UUID NOT NULL FK -> users ON DELETE CASCADE`, `expires_at TIMESTAMPTZ NOT NULL`, `created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`. Index: `sessions(expires_at)` for periodic expired-session cleanup.
 * **`matches`:** `id UUID PK`, `game_slug TEXT NOT NULL`, `mode TEXT NOT NULL CHECK (mode IN ('solo','daily','multiplayer'))`, `status TEXT NOT NULL DEFAULT 'in_progress' CHECK (status IN ('in_progress','finished','abandoned'))`, `room_code TEXT NULL`, `seed BIGINT NOT NULL`, `config JSONB NOT NULL`, `started_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`, `finished_at TIMESTAMPTZ NULL`, `metadata JSONB NOT NULL DEFAULT '{}'`. Indexes: `matches(game_slug, started_at DESC)`, `matches(room_code)`. *(Note: `metadata` must NEVER store unrevealed answers or Krillion answer text; `seed` is never returned by any HTTP or WebSocket API.)*
-* **`match_players`:** `match_id UUID NOT NULL FK -> matches ON DELETE CASCADE`, `user_id UUID NOT NULL FK -> users ON DELETE CASCADE`, `rank INT NOT NULL`, `score INT NOT NULL`, `won BOOLEAN NOT NULL`, `stats JSONB NOT NULL DEFAULT '{}'` (spoiler-free breakdown: e.g., guesses used, max depth, max streak; never Krillion answer text), `PRIMARY KEY (match_id, user_id)`.
+* **`match_players`:** `match_id UUID NOT NULL FK -> matches ON DELETE CASCADE`, `user_id UUID NOT NULL FK -> users ON DELETE CASCADE`, `rank INT NOT NULL`, `score INT NOT NULL`, `won BOOLEAN NOT NULL`, `stats JSONB NOT NULL DEFAULT '{}'` (spoiler-free breakdown: e.g., guesses used, max depth, max streak; never Krillion answer text), `PRIMARY KEY (match_id, user_id)`. Index: `match_players(user_id)` for `/api/stats/me`.
 * **`user_game_stats`:** `user_id UUID NOT NULL FK -> users ON DELETE CASCADE`, `game_slug TEXT NOT NULL`, `games_played INT NOT NULL DEFAULT 0`, `wins INT NOT NULL DEFAULT 0`, `current_streak INT NOT NULL DEFAULT 0`, `best_streak INT NOT NULL DEFAULT 0`, `best_score INT NOT NULL DEFAULT 0`, `daily_streak INT NOT NULL DEFAULT 0`, `best_daily_streak INT NOT NULL DEFAULT 0`, `last_daily_date DATE NULL`, `extra JSONB NOT NULL DEFAULT '{}'`, `PRIMARY KEY (user_id, game_slug)`.
 * **`daily_completions`:** `user_id UUID NOT NULL FK -> users ON DELETE CASCADE`, `game_slug TEXT NOT NULL`, `play_date DATE NOT NULL` (UTC date fixed at match start), `match_id UUID NOT NULL FK -> matches ON DELETE CASCADE`, `score INT NULL` (`NULL` while in progress), `status TEXT NOT NULL DEFAULT 'in_progress' CHECK (status IN ('in_progress','finished','abandoned'))`, `PRIMARY KEY (user_id, game_slug, play_date)`. Enforces one official daily run per UTC day per user.
 
 **Atomic Daily Reservation & Match Persistence Transactions:**
 
-* **Daily Start (`POST /api/solo/{slug}` with `mode: "daily"`):** Computes `play_date = now.UTC().Format("2006-01-02")` (locked for the run even if completed after UTC midnight). Inside a single PostgreSQL transaction, inserts `matches` (`id = session_id`, `status = 'in_progress'`) and executes `INSERT INTO daily_completions (...) VALUES (...) ON CONFLICT (user_id, game_slug, play_date) DO NOTHING`.
-  * If newly inserted: initializes the Redis solo session keyed by `match_id` and returns `201 Created { session_id, resumed: false }`.
-  * If a row already exists with `status IN ('finished', 'abandoned')`: rolls back the unused `matches` row and returns `409 Conflict` (`daily_already_completed`).
-  * If a row already exists with `status = 'in_progress'`: checks Redis for `spiel:solo:{existing_match_id}:match`. If present, returns `200 OK { session_id: existing_match_id, resumed: true }`. If missing (e.g., Redis wipe/idle expiration), marks both `daily_completions` (`score = 0, status = 'abandoned'`) and `matches` (`status = 'abandoned', finished_at = NOW()`) in a transaction and returns `409 Conflict` (`daily_abandoned`).
-* **Match Completion:** On any finished match (`solo`, `daily`, or `multiplayer`), persist `matches` (update `status = 'finished', finished_at = NOW()` for pre-reserved daily runs, or insert for solo/multiplayer), all `match_players` rows, `daily_completions` (`score`, `status = 'finished'` for daily), and all `user_game_stats` upserts inside **one PostgreSQL transaction**.
+* **Daily Start (`POST /api/solo/{slug}` with `mode: "daily"`):** Computes `play_date = now.UTC().Format("2006-01-02")` (locked for the run even if completed after UTC midnight) and generates a fresh `session_id = uuid.New()`. To eliminate Redis/PostgreSQL TOCTOU races:
+  1. First writes the initial Redis solo keys (`spiel:solo:{session_id}` and `spiel:solo:{session_id}:match`, TTL `SPIEL_ROOM_IDLE_TTL`). If Redis rejects the write or is unreachable, immediately returns `503 Service Unavailable` (`redis_unavailable`) with zero PostgreSQL rows created.
+  2. Next, inside a single PostgreSQL transaction, inserts `matches` (`id = session_id`, `status = 'in_progress'`) and executes `INSERT INTO daily_completions (...) VALUES (...) ON CONFLICT (user_id, game_slug, play_date) DO NOTHING`.
+  3. If newly inserted: commits and returns `201 Created { session_id, resumed: false }`.
+  4. If a conflict occurred: rolls back the unused `matches` row, deletes the unused `session_id` Redis keys (best-effort; TTL cleans up if delete fails), and reads the existing `daily_completions` row (`existing_match_id`, `status`):
+     * If `status IN ('finished', 'abandoned')`: returns `409 Conflict` (`daily_already_completed` or `daily_abandoned`).
+     * If `status = 'in_progress'`: checks Redis for both `spiel:solo:{existing_match_id}` and `spiel:solo:{existing_match_id}:match`. If Redis returns a connectivity/server error (not missing key), returns `503 Service Unavailable` (`redis_unavailable`) **without** marking the daily run abandoned. If both keys exist, returns `200 OK { session_id: existing_match_id, resumed: true }`. If either key is definitively missing (e.g., Redis wipe/idle expiration), atomically updates `daily_completions` (`score = 0, status = 'abandoned' WHERE status = 'in_progress'`) and `matches` (`status = 'abandoned', finished_at = NOW() WHERE status = 'in_progress'`) in one transaction and returns `409 Conflict` (`daily_abandoned`).
+* **Match Completion (Idempotent & Delete-Safe):** Each match is assigned a `current_match_id` (UUID) stored in Redis room/solo metadata when transitioning to `playing` (for daily runs, equals the reserved `matches.id`). On any finished match (`solo`, `daily`, or `multiplayer`), persist inside **one PostgreSQL transaction**:
+  1. **Idempotency check:** For pre-reserved daily runs, update `matches` `WHERE id = $1 AND status = 'in_progress'`; for solo/multiplayer, `INSERT INTO matches (id, ...) VALUES ($1, ...) ON CONFLICT (id) DO NOTHING`. If zero rows were affected (already persisted before a crash between DB commit and updating Redis to `postmatch`), commit as a no-op without re-incrementing `user_game_stats`.
+  2. **Deleted-user guard:** Execute `SELECT id FROM users WHERE id = ANY($1) FOR KEY SHARE` over all `user_id`s in `MatchResult.Players`. Taking `FOR KEY SHARE` prevents a concurrent `spiel user delete` from deleting those rows before the transaction commits, eliminating FK `23503` rollbacks. Any `user_id` absent from the result set (already deleted) is excluded from `match_players`, `daily_completions`, and `user_game_stats` upserts so all remaining players' results, wins, and streaks commit atomically (preserving the plugin-computed `rank`, `score`, and `won` values for surviving players). If zero surviving `user_id`s remain, roll back or skip inserting empty `match_players` and close the session cleanly.
+  3. Insert surviving `match_players` rows, update `daily_completions` (`score`, `status = 'finished'` for daily), and upsert `user_game_stats` (calling `Plugin.MergeExtraStats` for `extra`).
 
 **Win, Score & Streak Update Rules:**
 
 * `games_played` increments by `1` for every finished match in which the user participated as an active player (including mid-match forfeits, excluding spectators).
-* `best_score = max(best_score, match_players.score)` for every finished match.
+* `best_score = max(best_score, match_players.score)` for every finished match. *(Note: V1 tracks a single all-mode `best_score` per `(user_id, game_slug)`; for games whose modes use different score scales, `GET /api/leaderboard/{slug}` compares raw `match_players.score` values without mode normalization.)*
 * **Win definitions (`match_players.won`):**
   * *Wordle (Solo / Daily):* `true` iff solved within 6 guesses.
   * *Wordle (Multiplayer):* `true` iff `rank == 1` and solved (`score > 0`).
   * *Krillion (Solo / Daily):* `true` iff total score `>= 350` (avg `>= 50` pts / `500 m` per prompt).
   * *Krillion (Multiplayer):* `true` iff `rank == 1` and `score > 0` (all tied rank-1 players win).
-  * *Word Bomb (Solo Survival):* `false` (endless survival; records `best_score` = words survived and `extra.best_word_streak`).
+  * *Word Bomb (Solo Survival):* `false` (endless survival; `MatchResult.HasWinCondition == false`; records `best_score` = words survived and `extra.best_word_streak` via `MergeExtraStats`).
   * *Word Bomb (Multiplayer):* `true` iff `rank == 1` (last survivor / tied top survivors).
-  * *Higher / Lower (Solo Endless):* `false` (endless chain; records `best_score` = longest streak).
+  * *Higher / Lower (Solo Endless):* `false` (endless chain; `MatchResult.HasWinCondition == false`; records `best_score` = longest streak).
   * *Higher / Lower (Multiplayer Showdown / Elimination):* `true` iff `rank == 1` (and in Showdown, `score > 0`).
-* **`wins`, `current_streak`, `best_streak`:** Updated on all matches with a defined win condition (all Wordle matches, all Krillion matches, and multiplayer Word Bomb / Higher/Lower matches). On `won == true`, `wins += 1`, `current_streak += 1`, `best_streak = max(best_streak, current_streak)`; else `current_streak = 0`. Endless solo Word Bomb and Higher/Lower leave `current_streak` unchanged.
+* **`wins`, `current_streak`, `best_streak`:** Updated strictly when `MatchResult.HasWinCondition == true` (never by checking `game_slug`). On `won == true`, `wins += 1`, `current_streak += 1`, `best_streak = max(best_streak, current_streak)`; else `current_streak = 0`. When `MatchResult.HasWinCondition == false` (endless solo runs), `wins`, `current_streak`, and `best_streak` remain unchanged.
 * **`daily_streak`, `best_daily_streak`:** Updated only on `mode = 'daily'` completions (`status = 'finished'`) using the run's locked UTC `play_date`: if `last_daily_date == play_date`, no change; if `last_daily_date == play_date - 1 day`, `daily_streak += 1`; otherwise `daily_streak = 1`. Update `best_daily_streak = max(best_daily_streak, daily_streak)` and `last_daily_date = play_date`.
 
 ### 6.2 Redis (Ephemeral Real-Time State & Pub/Sub)
@@ -253,20 +267,20 @@ Embedded idempotent SQL migrations run automatically on startup via `schema_migr
 All keys live under the `spiel:` prefix with explicit TTLs refreshed on every state mutation and active presence heartbeat (`sliding TTL = SPIEL_ROOM_IDLE_TTL`). Redis runs with `maxmemory-policy noeviction` so live game state is never silently evicted.
 
 * **Multiplayer Room Keys:**
-  * `spiel:room:{code}` (JSON, TTL `SPIEL_ROOM_IDLE_TTL`): Room metadata (`host_id`, `status` = `lobby|playing|postmatch`, `selected_game`, `game_config`, `session_scores` map, `next_join_seq`, `seq`, `created_at`). Allocated atomically via `SET NX` using `crypto/rand` over the 31-character unambiguous alphabet (up to 10 collision retries, returning `503` if exhausted).
+  * `spiel:room:{code}` (JSON, TTL `SPIEL_ROOM_IDLE_TTL`): Room metadata (`host_id`, `status` = `lobby|playing|postmatch`, `selected_game`, `game_config`, `current_match_id`, `session_scores` map, `next_join_seq`, `seq`, `created_at`). Allocated atomically via `SET NX` using `crypto/rand` over the 31-character unambiguous alphabet (up to 10 collision retries, returning `503` if exhausted).
   * `spiel:room:{code}:players` (Hash, TTL `SPIEL_ROOM_IDLE_TTL`): Seat state per `user_id` (`status`: `connected|reconnecting|spectating|forfeited`, `ready`, `join_seq`, `disconnected_at`, `tab_count`).
   * `spiel:room:{code}:kicks` (Hash, TTL `SPIEL_ROOM_IDLE_TTL`): `user_id -> kick_expires_at` (`5m` rejoin block after host kick).
   * `spiel:room:{code}:match` (Bytes, TTL `SPIEL_ROOM_IDLE_TTL`): Serialized plugin match state checkpointed on each transition where `SkipCheckpoint == false`.
   * `spiel:room:{code}:events` (Pub/Sub channel): Internal server envelope `{ seq, ephemeral, target_user_id, message }` decoupling room actors from WebSocket writer loops.
 * **Solo & Daily Keys:**
-  * `spiel:solo:{session_id}` (JSON, TTL `SPIEL_ROOM_IDLE_TTL`): `{ user_id, game_slug, mode ('solo'|'daily'), play_date, status, config, seq, created_at, updated_at }`. For daily runs, `session_id` equals the reserved `matches.id`.
+  * `spiel:solo:{session_id}` (JSON, TTL `SPIEL_ROOM_IDLE_TTL`): `{ user_id, game_slug, mode ('solo'|'daily'), play_date, status, config, current_match_id, seen_ids, seq, created_at, updated_at }`. For daily runs, `session_id` and `current_match_id` equal the reserved `matches.id` (and `seen_ids` is unused). For `mode == 'solo'`, `current_match_id` is regenerated on each replay and `seen_ids` tracks server-internal previously used IDs from `MatchResult.UsedIDs` (never exposed to clients or persisted in PostgreSQL).
   * `spiel:solo:{session_id}:match` (Bytes, TTL `SPIEL_ROOM_IDLE_TTL`): Serialized plugin match state checkpointed on each transition where `SkipCheckpoint == false`.
   * `spiel:solo:{session_id}:events` (Pub/Sub channel): Same envelope format as rooms (supports multi-tab sync and seamless reconnect).
 * **Auth Revocation Channel:**
   * `spiel:auth:revocations` (Pub/Sub channel): `{ user_id, reason }` published by `spiel user passwd` / `spiel user delete`.
-* **Subscribe-Before-Snapshot Ordering:** Every state/event message carries a monotonic actor `seq` (`uint64`; ephemeral typing cues use `ephemeral: true` and are never replayed or checkpointed). On WebSocket connect/reconnect, the server **subscribes to the Pub/Sub channel first**, buffers incoming envelopes, reads the actor snapshot (`snapshot_seq`), sends the snapshot to the client, then flushes buffered envelopes where `ephemeral == true || seq > snapshot_seq`.
+* **Subscribe-Before-Snapshot Ordering:** Every durable state/event message carries a monotonic actor `seq` (`uint64`; transitions with `SkipCheckpoint: true` emit `ephemeral: true` and must neither mutate durable match state nor increment durable `seq`, and are never replayed or checkpointed). On WebSocket connect/reconnect, the server **subscribes to the Pub/Sub channel first**, buffers incoming envelopes, reads the actor snapshot (`snapshot_seq`), sends the snapshot to the client, then flushes buffered envelopes where `ephemeral == true || seq > snapshot_seq`.
 * **Redis Outage / OOM Behavior:** When Redis rejects writes (e.g., `noeviction` OOM) or is unreachable, new room creations, solo/daily starts, and match starts return `503 Service Unavailable` (`redis_unavailable`); active room transitions fail with WS `error` (`redis_unavailable`) without advancing uncheckpointed state; `/healthz` returns `503`.
-* **Restart Recovery:** On `spiel serve` restart with Redis intact, rooms and solo sessions are scanned (`SCAN`, never `KEYS`) and rehydrated via `UnmarshalState`, advancing overdue timers via `OnTick(state, now)`. If Redis was flushed or a snapshot fails `UnmarshalState`, the corrupted ephemeral room key is discarded (`room_not_found` on reconnect); for an affected in-progress daily run, the next start attempt transitions it to `abandoned` as specified in Section 6.1.
+* **Restart Recovery:** On `spiel serve` restart with Redis intact, rooms and solo sessions are scanned (`SCAN`, never `KEYS`) and rehydrated via `UnmarshalState`. Any player previously marked `connected` in `spiel:room:{code}:players` is transitioned to `reconnecting` with `disconnected_at = now` so they receive a full `SPIEL_RECONNECT_GRACE` window instead of staying stuck as `connected` or immediately forfeiting. Each active actor invokes `OnTick(state, now)` (repeating while `NextTickAt != nil && !NextTickAt.After(now)` and `!Finished`) to advance overdue timers and schedule the resulting `NextTickAt` (falling back to `plugin.NextTickAt(state)` if needed). Match completion persistence is idempotent via `current_match_id` so a crash between PostgreSQL commit and updating Redis to `postmatch` cannot double-increment `user_game_stats`. If Redis was flushed or a snapshot fails `UnmarshalState`, the corrupted ephemeral room key is discarded (`room_not_found` on reconnect); for an affected in-progress daily run, the next start attempt transitions it to `abandoned` as specified in Section 6.1.
 
 ---
 
@@ -278,7 +292,7 @@ All keys live under the `spiel:` prefix with explicit TTLs refreshed on every st
 * Each seat receives a monotonic `join_seq` (`uint64`) on join (never reused) for deterministic host migration.
 * **Persistent Multi-Game Lobby:**
 * Inside one room, the host selects any registered game (`lobby.select_game`), adjusts its schema-driven settings, and clicks **Start Match** (`lobby.start`).
-* Players may optionally toggle ready (`lobby.set_ready`); host start enforces `MinPlayers <= active_players <= MaxPlayers` for the selected game plugin.
+* Players may optionally toggle ready (`lobby.set_ready`); host start enforces `MinPlayers <= active_players <= MaxPlayers` for the selected game plugin (`active_players` counts `connected` and `reconnecting` seats within grace, excluding `spectating` and `forfeited`). Maximum total room occupancy (players + spectators) is `16` users; additional joiners receive `room_full`.
 * After a match ends, players land on the **Match Summary & Session Scoreboard** (running points earned across all games played in that room). The host can hit **Play Again** (`lobby.start`) or **Switch Game** (`lobby.select_game`) or **Return to Lobby** (`lobby.return_to_lobby`) without kicking anyone out.
 
 
@@ -288,11 +302,12 @@ All keys live under the `spiel:` prefix with explicit TTLs refreshed on every st
   * `session_points_delta = base_points + win_bonus` (e.g., in a 4-player match: 1st = `5`, 2nd = `3`, 3rd = `2`, 4th = `1`; tied 1st with `Won == true` both earn `5`, next player earns `2`).
   * Session scores accumulate in `spiel:room:{code}` until the room closes.
 * **Host Migration (All Room States):** Applies in `lobby`, `playing`, and `postmatch`. If the current host sends `lobby.leave` or exceeds `SPIEL_RECONNECT_GRACE` (`60s`) while disconnected, host privileges transfer automatically to the remaining `connected` player with the **lowest `join_seq`** (longest-connected). If none are connected, migrate to the `reconnecting` player with the lowest `join_seq` pending grace expiry.
-* **Kick Policy:** Kicking a player (`lobby.kick`, host only, non-self) closes all of that user's WebSocket tabs for the room (`4003 kicked`) and records a **`5m`** rejoin block in `spiel:room:{code}:kicks`.
+* **Kick Policy:** Kicking a player (`lobby.kick`, host only, non-self) closes all of that user's WebSocket tabs for the room (`4003 kicked`) and records a **`5m`** rejoin block in `spiel:room:{code}:kicks`. If kicked mid-match while active and non-forfeited, the room actor immediately invokes `OnPlayerDisconnect(state, targetUserID, now)` (forfeit) rather than waiting out the `60s` grace window.
+* **Deleted-User Removal (`spiel user delete`):** When a `reason == "delete"` revocation arrives on `spiel:auth:revocations` (or `30s` revalidation detects the user row no longer exists), the server removes the user from `spiel:room:{code}:players`, drops their `session_scores` and `kicks` entries, runs host migration if they were host, and invokes `OnPlayerDisconnect(state, userID, now)` once if `status == 'playing'` and they were an active non-forfeited player. Any solo/daily Redis session owned by the deleted user is terminated and deleted immediately. (If a race still leaves a deleted `user_id` in `MatchResult.Players`, Section 6.1's `FOR KEY SHARE` guard excludes it so remaining players' results commit atomically.)
 * **Disconnect, Multi-Tab & Reconnect:**
 * All tabs belonging to the same `user_id` share one seat (max `3` tabs per user per room/session). The seat transitions to `reconnecting` only when **all** tabs for that user close.
 * During `SPIEL_RECONNECT_GRACE` (`60s`), `OnPlayerDisconnect` is **not** called. Reconnecting within grace restores the seat to `connected`, calls `OnPlayerReconnect`, and pushes a fresh `ViewForPlayer` snapshot.
-* Exceeding `SPIEL_RECONNECT_GRACE` (or sending `lobby.leave` mid-match) calls `OnPlayerDisconnect` once, marking the player `forfeited` in plugin state (forfeits active turn/eliminates in turn-based games; freezes score in simultaneous games). If a forfeited player returns before the match ends, `OnPlayerReconnect` is invoked and the player watches as a spectator until the next match.
+* Exceeding `SPIEL_RECONNECT_GRACE` (or sending `lobby.leave` mid-match) calls `OnPlayerDisconnect` once, marking the player `forfeited` in plugin state (forfeits active turn/eliminates in turn-based games; freezes score in simultaneous games). If a forfeited player returns before the match ends, `OnPlayerReconnect` is invoked and the player watches as a spectator using `ViewForPlayer(state, uuid.Nil)` (ensuring hidden targets like the Wordle solution are never revealed early to a forfeited player) until the next match.
 * **All-Disconnected Mid-Match:** If every active player disconnects during `playing`, the actor stays alive for `SPIEL_RECONNECT_GRACE` (`60s`). If zero players reconnect before expiry, the match is terminated as `abandoned` (no wins awarded; recorded with `status = 'abandoned'`) and the empty room closes.
 
 
@@ -301,6 +316,7 @@ All keys live under the `spiel:` prefix with explicit TTLs refreshed on every st
 ### Solo & Daily Mode
 
 * Solo and Daily sessions run through the **exact same `game.Plugin` interface** (a single-player private room actor without a public room code), ensuring zero duplicated game logic and automatic stats/streak recording.
+* **Solo Replay (`mode == 'solo'`):** After a Solo Unlimited match reaches `postmatch`, the owning user may send `lobby.start` to begin a new match in the same session using a fresh `crypto/rand` seed, a fresh `current_match_id`, and `MatchInitContext.SeenIDs` populated from prior matches' internal `MatchResult.UsedIDs` (stored in Redis `spiel:solo:{session_id}.seen_ids`). When all words/prompts are exhausted, the plugin clears/reshuffles the pool and begins a fresh cycle. `mode == 'daily'` rejects `lobby.start` in `postmatch` with `invalid_room_state`.
 
 ---
 
@@ -311,20 +327,21 @@ All keys live under the `spiel:` prefix with explicit TTLs refreshed on every st
 * **Core Rules:** Standard 5-letter English word, 6 guesses max. Two-pass exact evaluation (greens locked first, yellows capped strictly by remaining unmatched occurrences of each letter in the target word). Invalid guesses (wrong length, non-ASCII alpha, or not in the combined valid-guess dictionary) return a private `invalid_word` event and **do not** consume a guess.
 * **Modes:**
 * *Solo Daily:* Deterministic seed derived from the first 8 bytes (big-endian, masked to non-negative `int64`: `uint64 & math.MaxInt64`) of `HMAC-SHA256(key = SPIEL_DAILY_SALT, message = "wordle:" + play_date_utc)`. Selects deterministically from the sorted `answers.txt` list; 1 run per UTC day recorded in `daily_completions`.
-* *Solo Unlimited:* Random word per session, non-repeating within the current session (reshuffles when exhausted).
-* *Multiplayer Race (2-12 players):* Everyone solves the exact same hidden word simultaneously. Configurable round time cap (default `3m`, optional `none`).
+* *Solo Unlimited:* Random word per match, non-repeating across `lobby.start` replays within the current solo session via `MatchInitContext.SeenIDs` / `MatchResult.UsedIDs` (reshuffles when all words are exhausted).
+* *Multiplayer Race (2-12 players):* Everyone solves the exact same hidden word simultaneously. Configurable round time cap (default `3m` / `180s`, range `60..600s`, optional `none`). The match ends immediately once all active non-forfeited players finish (solved or 6 guesses exhausted) or the time cap expires.
 
 
-* **Solution Reveal Boundary:** The target word is **omitted** from `ViewForPlayer` while the viewer is actively guessing (and from spectator views `viewerID == uuid.Nil` while the match is in progress). In Solo modes it is revealed once the run finishes (solved or 6 guesses exhausted). In Multiplayer it is revealed to a player once that player finishes (solved or 6 guesses exhausted), and to everyone/spectators once the match ends.
+* **Solution Reveal Boundary:** The target word is **omitted** from `ViewForPlayer` while the viewer is actively guessing (and from spectator views `viewerID == uuid.Nil`, including forfeited players, while the match is in progress). In Solo modes it is revealed once the run finishes (solved or 6 guesses exhausted). In Multiplayer it is revealed to a player once that player finishes (solved or 6 guesses exhausted), and to everyone/spectators once the match ends.
 * **Live Multiplayer Feed:** Players see opponents' real-time miniature 5x6 grids showing **only colored tiles** (green/yellow/gray), never letters, plus solved/failed badges.
-* **Scoring & Ranking:** Persisted numeric score is `(7 - guesses_used) * 100` when solved (`600` for 1 guess down to `100` for 6 guesses), and `0` when unsolved/failed/timed out. Ranking order: solved (`score > 0`) beats unsolved -> highest `score` (fewest guesses) -> fastest `solve_duration_ms` -> **unsolved tie-break:** most distinct green letter positions achieved across best guess -> most distinct green+yellow positions -> exact tie (equal `rank`; `won = false` for unsolved players).
+* **Scoring & Ranking:** Persisted numeric score is `(7 - guesses_used) * 100` when solved (`600` for 1 guess down to `100` for 6 guesses), and `0` when unsolved/failed/timed out. Ranking order: solved (`score > 0`) beats unsolved -> highest `score` (fewest guesses) -> fastest `solve_duration_ms` -> **unsolved tie-break:** largest union of distinct green letter positions achieved across all guesses -> largest union of distinct green+yellow letter positions achieved across all guesses -> exact tie (equal `rank`; `won = false` for unsolved players).
 * **Dataset:** Bundled curated answer list (`wordle/answers.txt`, ~2,300 common 5-letter words) + expanded valid-guess dictionary (`wordle/guesses.txt`, ~12,000+ 5-letter words).
 
 ### 8.2 Krillion (`krillion`)
 
 * **Core Rules:** A 7-prompt trivia dive where the goal is to submit a *valid* yet *obscure* answer for each prompt to descend deeper into the ocean.
-* **Pacing & Reveal Timing:** Applies to **both Solo and Multiplayer** modes. Configurable per-prompt timing; default **3-second prompt preview** (configurable `0..5s`, input locked so everyone reads fairly) followed by a **25-second active timer**. First accepted valid answer locks in the player for the round. When all active non-forfeited players lock in (or exhaust their attempt cap), the round **advances immediately** to the **`reveal` phase** (`4s` auto-advance pause in Multiplayer; `4s` auto-advance or manual `next_round` intent in Solo).
+* **Pacing & Reveal Timing:** Applies to **both Solo and Multiplayer** modes. Configurable per-prompt timing (for `mode = 'daily'`, client-supplied `config` is ignored so daily leaderboard runs enforce uniform server defaults); default **3-second prompt preview** (configurable `0..5s`, input locked so everyone reads fairly) followed by a **25-second active timer** (configurable `15..60s`). First accepted valid answer locks in the player for the round. When all active non-forfeited players lock in (or exhaust their attempt cap), the round **advances immediately** to the **`reveal` phase** (`4s` auto-advance pause in Multiplayer; `4s` auto-advance or manual `next_round` intent in Solo).
 * **Anti-Probing Rate Limit & Feedback Withholding:** Enforced inside `HandleAction` using the authoritative server `now` clock:
+  * Raw answer length cap: reject submissions exceeding `120` UTF-8 bytes before normalization or Levenshtein matching, returning a private `invalid_answer` event without consuming an attempt.
   * Per-player per-prompt submission cooldown: **`750ms`** minimum between attempts (attempts during cooldown return a private `rate_limited` event without consuming an attempt).
   * Per-player per-prompt attempt cap: **`8` attempts** maximum. Exhausting 8 invalid attempts locks the player as `Miss` for that prompt.
   * During active guessing, invalid guesses return a private `invalid_answer` event (`TargetUserID = &playerID`). On a valid lock-in, the player sees only `{ locked: true }` and their own echoed raw input; **rarity tier name, points, depth added, collision boolean, and updated total score are strictly withheld until the `reveal` phase**.
@@ -341,8 +358,8 @@ All keys live under the `spiel:` prefix with explicit TTLs refreshed on every st
 | **One in a Krillion** | `100` | `+1,000 m` | Deepest valid niche answer |
 
 * **Normalization & Anti-Exploit Fuzzy Matching:**
-  1. **Normalization (applied symmetrically to player input, canonical names, and aliases):** Unicode NFKC normalize, strip diacritics/combining marks, lowercase, remove apostrophes (`'`/`’`), replace other non-alphanumeric punctuation/symbols with a single space, collapse runs of whitespace to one space, trim. Strip a single leading article (`the `, `a `, `an `) **only if** the remaining string is non-empty. Reject empty normalized results.
-  2. **Length thresholds:** Measured **after** full normalization (including article stripping) in Unicode runes.
+  1. **Normalization (applied symmetrically to player input, canonical names, and aliases):** Unicode NFKC normalize, then NFD decompose and strip `unicode.Mn` combining marks/diacritics (NFKC alone does not decompose precomposed characters such as `e` with acute accent), lowercase, remove apostrophes (`'`/`’`), replace other non-alphanumeric punctuation/symbols with a single space, collapse runs of whitespace to one space, trim. Strip a single leading article (`the `, `a `, `an `) **only if** the remaining string is non-empty. Reject empty normalized results.
+  2. **Length thresholds:** Measured **after** full normalization (including article stripping) in Unicode runes on the **normalized candidate canonical/alias string** (not player input), so longer inputs cannot fuzzy-match `< 6`-rune entries.
   3. **Standard fuzzy tiers (`Plankton`, `Too Clever`, `Schooler`, `Rare`):** Exact normalized canonical or alias match required for `< 6` runes; standard Levenshtein distance `<= 1` allowed for `6..10` runes; standard Levenshtein distance `<= 2` allowed for `>= 11` runes.
   4. **Protected niche tiers (`Deep Cut`, `One in a Krillion`):** **Exact normalized canonical or alias match only** (Levenshtein distance `0`; zero fuzzy matching permitted) so typos or random strings never snap into 85- or 100-point answers.
   5. **Deterministic tie-breaking:** If a normalized input matches multiple canonical entities, choose in strict order: (a) exact canonical/alias match (`distance == 0`) over fuzzy (`distance > 0`), (b) shortest Levenshtein distance, (c) **lowest** tier points (never elevate tier on tie), (d) lexicographically smallest `canonical_id`.
@@ -354,7 +371,7 @@ All keys live under the `spiel:` prefix with explicit TTLs refreshed on every st
 * **Ranking:** Highest total post-collision points -> most non-Miss rounds -> highest single-round post-collision score -> exact tie (equal `rank`; all tied rank-1 players win if `score > 0`).
 
 
-* **Modes:** *Solo Daily* (7 distinct prompts seeded by `HMAC-SHA256(key = SPIEL_DAILY_SALT, message = "krillion:" + play_date_utc)` taking first 8 bytes big-endian `& math.MaxInt64`), *Solo Unlimited* (random non-repeating dive within session), and *Multiplayer Dive*.
+* **Modes:** *Solo Daily* (7 distinct prompts seeded by `HMAC-SHA256(key = SPIEL_DAILY_SALT, message = "krillion:" + play_date_utc)` taking first 8 bytes big-endian `& math.MaxInt64`), *Solo Unlimited* (random non-repeating prompt IDs across `lobby.start` replays within the current solo session via `MatchInitContext.SeenIDs` / `MatchResult.UsedIDs`, reshuffling when exhausted), and *Multiplayer Dive*.
 * **STRICT ZERO-ANSWER-DISCLOSURE INVARIANT (MANDATORY):**
 * Krillion **must never display, reveal, or expose valid answers, top-tier ("One in a Krillion") answers, answer pools, or other players' submitted answer strings** during a round, after a round, at match end, in match history, in `match_players.stats`, in share summaries, in logs, or in any HTTP/WebSocket payload.
 * The client **only** receives: prompt text, timer/phase state, lock-in booleans during active guessing, and (once revealed) each player's earned **tier name**, **points / depth**, and **collision boolean** (plus the individual player's *own* typed input echoed back only to themselves).
@@ -376,8 +393,8 @@ All keys live under the `spiel:` prefix with explicit TTLs refreshed on every st
 
 
 * **Modes & Ranking:**
-* *Solo Survival:* Starts with `3` lives (max `3`, same fuse decay and bonus checklist rules). Ends at `0` lives; `score` = total accepted words, `extra.best_word_streak` tracks best streak.
-* *Multiplayer (2-8 players):* Turn-based elimination. Ranking: reverse elimination order (last survivor = rank 1) -> highest `lives_remaining` -> most accepted words -> exact tie (equal `rank`).
+* *Solo Survival:* Starts with `3` lives (max `3`, same fuse decay and bonus checklist rules). Ends at `0` lives; `score` = total accepted words, `MatchResult.HasWinCondition = false`, and `MergeExtraStats` updates `user_game_stats.extra.best_word_streak = max(existing, playerStats.best_word_streak)` (where `best_word_streak` is the longest consecutive run of accepted words without a bomb explosion).
+* *Multiplayer (2-8 players):* Turn-based elimination. Persisted `PlayerResult.Score` = `accepted_words` (matching Solo Survival's scale). Ranking: reverse elimination order (last survivor = rank 1) -> highest `lives_remaining` -> most accepted words -> exact tie (equal `rank`).
 
 
 * **Dataset:** Bundled comprehensive English word list (`wordbomb/words.txt`, e.g., ENABLE / SCOWL-derived, ~100k-170k lowercase alphabetic words, pre-indexed by 2- and 3-letter substrings at startup).
@@ -387,16 +404,17 @@ All keys live under the `spiel:` prefix with explicit TTLs refreshed on every st
 * **Core Rules:** Compare two entities on a numeric attribute (e.g., country population, mountain elevation, movie release year, city population, animal top speed, landmark height). Item A's value is shown; Item B's numeric value is **hidden during guessing** and revealed only in the `reveal` phase. Predict whether Item B's value is **Higher** or **Lower** (exact ties always count as correct).
 * **Category & Pair Progression Rules:**
 * Lobby allows choosing `Mixed` (all decks) or a specific deck (e.g., `World Cities`, `Countries`, `Peaks & Geography`, `Cinema`, `Science & Space`).
-* **Same-Deck Pairing (Mandatory):** In `Mixed` mode, every pair `(Item A, Item B)` must be drawn from the **same deck and metric** with `A.id != B.id` (never cross-deck comparisons).
+* **Same-Deck Pairing (Mandatory):** In `Mixed` mode, each round selects a deck uniformly at random from all loaded decks via the match PRNG, and every pair `(Item A, Item B)` must be drawn from that **same deck and metric** with `A.id != B.id` (never cross-deck comparisons).
 * **Pair Progression:** Single-deck *Solo Endless* chains (`Item B` of round `r` becomes `Item A` of round `r + 1`). *Mixed Endless*, *Showdown*, and *Elimination* draw independent same-deck pairs `(A, B)` each round.
 * **Deck Exhaustion Fallback:** When all items in a deck have been used without repeat in Endless or Elimination, reshuffle the deck deterministically using the match PRNG (excluding the immediately preceding item(s) to prevent back-to-back repeats).
 * **Reveal Timing & Early Advance:** In Multiplayer, when all active players lock in (or timer expires), the round **advances immediately** to the `reveal` phase (`3s` auto-advance pause). In Solo Endless, revealing lasts `1.5s` (or advances immediately on a `next_round` intent).
 
 
 * **Modes, Scoring & Ranking:**
-* *Solo Endless:* Chain consecutive correct guesses until first miss; `score` = longest consecutive correct chain.
-* *Multiplayer: Showdown (default):* 10 simultaneous timed rounds (`round_ms` default `10000ms`, configurable `5000..20000ms`) on identical pairs. Scoring per correct pick at `elapsed_ms`: `100 + floor(50 * max(0, round_ms - elapsed_ms) / round_ms)` (`100..150` pts; wrong/timeout = `0`). Ranking: highest total score -> most correct answers -> lowest sum of `elapsed_ms` across correct picks -> exact tie (equal `rank`; tied rank-1 players win if `score > 0`).
-* *Multiplayer: Elimination:* Simultaneous timed rounds where a wrong answer or timeout knocks you out; continues until 1 survivor remains (if everyone misses on the same round, all remaining players survive into a sudden-death next round). Ranking: highest round survived -> highest cumulative speed bonus on correct picks -> exact tie (equal `rank`).
+* *Solo Endless:* Chain consecutive correct guesses until first miss; `score` = longest consecutive correct chain, `MatchResult.HasWinCondition = false`.
+* *Multiplayer (2-12 players):* Configurable `round_ms` (default `10000ms`, range `5000..20000ms`) shared by both Showdown and Elimination. Picks with `elapsed_ms > round_ms` are rejected as timeouts (`0` pts) rather than clamped to `100` pts.
+  * *Showdown (default):* 10 simultaneous timed rounds on identical pairs. Scoring per correct pick at `elapsed_ms`: `100 + floor(50 * max(0, round_ms - elapsed_ms) / round_ms)` (`100..150` pts; wrong/timeout = `0`). Ranking: highest total score -> most correct answers -> lowest sum of `elapsed_ms` across correct picks -> exact tie (equal `rank`; tied rank-1 players win if `score > 0`).
+  * *Elimination:* Simultaneous timed rounds where a wrong answer or timeout knocks you out; continues until 1 survivor remains (if everyone misses on the same round, all remaining players survive into a sudden-death next round). A player eliminated in round `r` records `rounds_survived = r - 1` (0 if eliminated in round 1); surviving players at match end record `rounds_survived = total_rounds_played`. Persisted `PlayerResult.Score` = `correct_picks * 100 + cumulative_speed_bonus` (using the same `floor(50 * max(0, round_ms - elapsed_ms) / round_ms)` speed bonus per correct pick as Showdown). Ranking: highest `rounds_survived` -> highest `cumulative_speed_bonus` on correct picks -> exact tie (equal `rank`).
 
 
 * **Dataset:** Static pre-built JSON packs (`higherlower/*.json`).
@@ -406,9 +424,9 @@ All keys live under the `spiel:` prefix with explicit TTLs refreshed on every st
 When `SPIEL_DATA_DIR` is set, all datasets are loaded exclusively from `SPIEL_DATA_DIR` and missing or invalid files **fail fast at startup** (no silent fallback to embedded assets). When unset, embedded datasets are used.
 
 * **`wordle/answers.txt` & `wordle/guesses.txt`:** One lowercase ASCII 5-letter word (`^[a-z]{5}$`) per line (blank lines ignored, deduplicated). Minimum: `>= 365` answers; combined guess set `>= len(answers)`.
-* **`krillion/*.json`:** Pack object `{ "pack_id": string, "title": string, "prompts": [ { "id": string, "text": string, "category": string, "entries": [ { "canonical_id": string, "canonical": string, "aliases": string[], "tier": "plankton"|"too_clever"|"schooler"|"rare"|"deep_cut"|"krillion" } ] } ] }`. Validation: unique prompt `id`s, `>= 7` prompts total, valid tier enums, unique `canonical_id` per prompt, non-empty normalized `canonical`/aliases, and no duplicate exact normalized string mapped to different `canonical_id`s within the same prompt.
+* **`krillion/*.json`:** Pack object `{ "pack_id": string, "title": string, "prompts": [ { "id": string, "text": string, "category": string, "entries": [ { "canonical_id": string, "canonical": string, "aliases": string[], "tier": "plankton"|"too_clever"|"schooler"|"rare"|"deep_cut"|"krillion" } ] } ] }`. Validation: unique `pack_id` across packs, unique prompt `id`s, `>= 7` prompts total, `>= 1` entry per prompt, valid tier enums, unique `canonical_id` per prompt, non-empty normalized `canonical`/aliases, and no duplicate exact normalized string mapped to different `canonical_id`s within the same prompt.
 * **`wordbomb/words.txt`:** One lowercase ASCII alphabetic word (`^[a-z]{2,}$`) per line (deduplicated). Minimum: `>= 10,000` words.
-* **`higherlower/*.json`:** Deck object `{ "deck_id": string, "title": string, "metric_label": string, "unit": string, "source": string, "items": [ { "id": string, "name": string, "subtitle": string, "value": number } ] }`. Validation: `>= 1` deck, `>= 20` items per deck, unique item `id`s within each deck, non-empty `name`/`metric_label`, and finite numeric `value` (no `NaN`/`Inf`).
+* **`higherlower/*.json`:** Deck object `{ "deck_id": string, "title": string, "metric_label": string, "unit": string, "source": string, "items": [ { "id": string, "name": string, "subtitle": string, "value": number } ] }`. Validation: `>= 1` deck, unique `deck_id` across decks, `>= 20` items per deck, unique item `id`s within each deck, non-empty `name`/`metric_label`, and finite numeric `value` (no `NaN`/`Inf`).
 
 ---
 
@@ -423,10 +441,10 @@ When `SPIEL_DATA_DIR` is set, all datasets are loaded exclusively from `SPIEL_DA
 | `GET` | `/api/auth/me` | Auth | Returns `{ id, username, display_name, avatar_color, role }` |
 | `GET` | `/api/games` | Auth | Lists registered game plugins (`Meta()` + `ConfigSchema()`) |
 | `GET` | `/api/stats/me` | Auth | Per-game personal stats, streaks, daily completion flags, recent matches (`limit`, default `20`, max `50`; never exposes `seed` or Krillion answers) |
-| `GET` | `/api/leaderboard/{slug}` | Auth | Private group leaderboard sorted by `best_score DESC, wins DESC, best_streak DESC` (never exposes `seed`) |
-| `POST` | `/api/rooms` | Auth | Creates a persistent multiplayer room (max `5` active hosted rooms/user) → `{ code }` |
-| `GET` | `/api/rooms/{code}` | Auth | Validates room existence and returns lobby preview |
-| `POST` | `/api/solo/{slug}` | Auth | Starts or resumes a solo/daily match (`{ mode: "solo"|"daily", config }`). Rejects invalid/unsupported `mode` with `400` (`unsupported_mode`); returns `201 { session_id, resumed: false }`, `200 { session_id, resumed: true }` for in-progress daily, or `409` (`daily_already_completed` / `daily_abandoned`) |
+| `GET` | `/api/leaderboard/{slug}` | Auth | Private group leaderboard sorted by raw `best_score DESC, wins DESC, best_streak DESC` (no cross-mode normalization in V1; `404 not_found` for unknown slug; never exposes `seed`) |
+| `POST` | `/api/rooms` | Auth | Creates a persistent multiplayer room (max `5` active hosted rooms/user; `429 too_many_rooms` otherwise) → `{ code }` |
+| `GET` | `/api/rooms/{code}` | Auth | Normalizes `{code}` to uppercase, validates room existence, and returns lobby preview |
+| `POST` | `/api/solo/{slug}` | Auth | Starts or resumes a solo/daily match (`{ mode: "solo"|"daily", config }`). Returns `404 not_found` for unknown slug, `400 unsupported_mode` for invalid/unsupported `mode`, `429 too_many_sessions` when active non-daily solo cap (`5`) is reached, `201 { session_id, resumed: false }`, `200 { session_id, resumed: true }` for in-progress daily, or `409` (`daily_already_completed` / `daily_abandoned`) |
 | `GET` | `/healthz` | Public | Returns `200 OK` if PostgreSQL and Redis pings succeed (`503` otherwise) |
 
 ### Static & SPA Fallback Routing
@@ -438,18 +456,18 @@ When `SPIEL_DATA_DIR` is set, all datasets are loaded exclusively from `SPIEL_DA
 
 * **REST Error:** `{ "error": { "code": "<snake_case>", "message": "<human readable>" } }`
 * **WebSocket Error:** `{ "type": "error", "payload": { "code": "<snake_case>", "message": "<human readable>" } }`
-* **Standard Codes:** `unauthorized`, `forbidden`, `not_found`, `invalid_origin`, `invalid_request`, `invalid_credentials`, `auth_busy`, `unsupported_mode`, `invalid_config`, `daily_already_completed`, `daily_abandoned`, `room_not_found`, `room_full`, `kicked_cooldown`, `invalid_room_state`, `player_count_out_of_range`, `cannot_kick_self`, `not_host`, `too_many_connections`, `rate_limited`, `actor_overloaded`, `redis_unavailable`, `internal_error`.
+* **Standard Codes:** `unauthorized`, `forbidden`, `not_found`, `invalid_origin`, `invalid_request`, `invalid_credentials`, `auth_busy`, `unsupported_mode`, `invalid_config`, `daily_already_completed`, `daily_abandoned`, `room_not_found`, `room_full`, `kicked_cooldown`, `invalid_room_state`, `player_count_out_of_range`, `cannot_kick_self`, `not_host`, `too_many_rooms`, `too_many_sessions`, `too_many_connections`, `rate_limited`, `actor_overloaded`, `redis_unavailable`, `internal_error`.
 
 ### WebSocket Protocol (`GET /ws?room={code}` or `GET /ws?solo={session_id}`)
 
-JSON envelope with strict type routing, monotonic `seq` ordering (subscribe-before-snapshot), and server timestamps for client timer drift compensation. `GET /ws?solo={session_id}` requires that the authenticated user owns `session_id` (`403`/`404` otherwise).
+JSON envelope with strict type routing, monotonic `seq` ordering (subscribe-before-snapshot), and server timestamps for client timer drift compensation. Passing both or neither of `room`/`solo` returns `400 Bad Request` (`invalid_request`). Room codes on `GET /ws?room={code}` are normalized to uppercase. `GET /ws?solo={session_id}` requires that the authenticated user owns `session_id` (`403`/`404` otherwise).
 
 * **Client → Server:**
 * `lobby.select_game` (`{ game_slug, config }`): host only; allowed in `lobby` or `postmatch`; validates config via `Plugin.ValidateConfig`
 * `lobby.set_ready` (`{ ready: bool }`): active player; allowed in `lobby`
-* `lobby.start`: host only; allowed in `lobby` or `postmatch`; enforces `MinPlayers <= active_players <= MaxPlayers` (`player_count_out_of_range` otherwise)
+* `lobby.start`: host only; allowed in multiplayer `lobby` or `postmatch` (enforces `MinPlayers <= active_players <= MaxPlayers`, counting `connected` + `reconnecting` seats, returning `player_count_out_of_range` otherwise), and on `mode == 'solo'` sessions in `postmatch` (owner starts a replay match carrying `SeenIDs`; rejected with `invalid_room_state` on `mode == 'daily'`)
 * `lobby.return_to_lobby`: host only; allowed in `postmatch` (returns room to `lobby`, keeping players and session scoreboard)
-* `lobby.kick` (`{ user_id }`): host only; disallows self-kick; closes target tabs (`4003 kicked`) and sets `5m` rejoin cooldown
+* `lobby.kick` (`{ user_id }`): host only; disallows self-kick; closes target tabs (`4003 kicked`), forfeits immediately if mid-match, and sets `5m` rejoin cooldown
 * `lobby.leave`: any user; voluntarily leaves room immediately (triggers host migration and `OnPlayerDisconnect` if mid-match)
 * `game.action` (`{ type, payload }`): active non-spectating, non-forfeited player while `status == 'playing'`; forwarded verbatim to `Plugin.HandleAction`
 * `ping` (`{ client_ts }`): clock-offset sync and sliding TTL keepalive
@@ -458,8 +476,8 @@ JSON envelope with strict type routing, monotonic `seq` ordering (subscribe-befo
 * **Server → Client:**
 * `room.snapshot`: full lobby state, player list (incl. `ready`, `join_seq`, `status`), session scoreboard, active game slug, `seq`
 * `game.state`: personalized `ViewForPlayer` projection + `server_now_ms` + `seq`
-* `game.event`: transient feedback cue (`invalid_word`, `invalid_answer`, `rate_limited`, `collision`, `bomb_boom`, `streak_up`, etc.), filtered by `TargetUserID` before fan-out
-* `match.finished`: final rankings (`MatchResult`), session scoreboard delta, updated personal streak, `seq`
+* `game.event`: transient feedback cue (`invalid_word`, `invalid_answer`, `rate_limited`, `collision`, `bomb_exploded`, `streak_up`, etc.), filtered by `TargetUserID` before fan-out
+* `match.finished`: final rankings (`MatchResult`), session scoreboard delta, `updated_personal_streak` (personalized per authenticated player; omitted for spectators), `seq`
 * `pong` (`{ client_ts, server_now_ms }`): response to `ping`
 * `error` (`{ code, message }`)
 
@@ -551,10 +569,11 @@ volumes:
 ```bash
 docker compose up -d postgres redis
 CGO_ENABLED=0 go build -o spiel ./cmd/spiel
-./spiel user add --username admin --display-name "Admin" --admin
 export SPIEL_DATABASE_URL="postgres://spiel:spiel_dev_password@127.0.0.1:5432/spiel?sslmode=disable"
 export SPIEL_REDIS_URL="redis://127.0.0.1:6379/0"
 export SPIEL_DAILY_SALT="$(openssl rand -hex 32)"
+# Set SPIEL_SECURE_COOKIES=false when testing plain HTTP on a non-localhost origin
+./spiel user add --username admin --display-name "Admin" --admin
 ./spiel serve
 
 ```

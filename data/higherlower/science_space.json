@@ -1,0 +1,33 @@
+{
+  "deck_id": "science_space",
+  "title": "Solar System Bodies",
+  "metric_label": "Mean Radius",
+  "unit": "km",
+  "source": "NASA JPL Solar System Dynamics approximate mean radii",
+  "items": [
+    { "id": "sun", "name": "Sun", "subtitle": "Star", "value": 696340 },
+    { "id": "jupiter", "name": "Jupiter", "subtitle": "Gas Giant", "value": 69911 },
+    { "id": "saturn", "name": "Saturn", "subtitle": "Gas Giant", "value": 58232 },
+    { "id": "uranus", "name": "Uranus", "subtitle": "Ice Giant", "value": 25362 },
+    { "id": "neptune", "name": "Neptune", "subtitle": "Ice Giant", "value": 24622 },
+    { "id": "earth", "name": "Earth", "subtitle": "Terrestrial Planet", "value": 6371 },
+    { "id": "venus", "name": "Venus", "subtitle": "Terrestrial Planet", "value": 6052 },
+    { "id": "mars", "name": "Mars", "subtitle": "Terrestrial Planet", "value": 3390 },
+    { "id": "ganymede", "name": "Ganymede", "subtitle": "Moon of Jupiter", "value": 2634 },
+    { "id": "titan", "name": "Titan", "subtitle": "Moon of Saturn", "value": 2575 },
+    { "id": "mercury", "name": "Mercury", "subtitle": "Terrestrial Planet", "value": 2440 },
+    { "id": "callisto", "name": "Callisto", "subtitle": "Moon of Jupiter", "value": 2410 },
+    { "id": "io", "name": "Io", "subtitle": "Moon of Jupiter", "value": 1822 },
+    { "id": "moon", "name": "Moon", "subtitle": "Moon of Earth", "value": 1737 },
+    { "id": "europa", "name": "Europa", "subtitle": "Moon of Jupiter", "value": 1561 },
+    { "id": "triton", "name": "Triton", "subtitle": "Moon of Neptune", "value": 1353 },
+    { "id": "pluto", "name": "Pluto", "subtitle": "Dwarf Planet", "value": 1188 },
+    { "id": "eris", "name": "Eris", "subtitle": "Dwarf Planet", "value": 1163 },
+    { "id": "haumea", "name": "Haumea", "subtitle": "Dwarf Planet", "value": 798 },
+    { "id": "titania", "name": "Titania", "subtitle": "Moon of Uranus", "value": 788 },
+    { "id": "rhea", "name": "Rhea", "subtitle": "Moon of Saturn", "value": 764 },
+    { "id": "oberon", "name": "Oberon", "subtitle": "Moon of Uranus", "value": 761 },
+    { "id": "makemake", "name": "Makemake", "subtitle": "Dwarf Planet", "value": 715 },
+    { "id": "ceres", "name": "Ceres", "subtitle": "Dwarf Planet", "value": 470 }
+  ]
+}

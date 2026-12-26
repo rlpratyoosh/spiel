@@ -1,0 +1,33 @@
+{
+  "deck_id": "cinema",
+  "title": "Cinema Classics",
+  "metric_label": "Runtime",
+  "unit": "min",
+  "source": "Standard theatrical release runtimes",
+  "items": [
+    { "id": "seven_samurai", "name": "Seven Samurai", "subtitle": "1954", "value": 207 },
+    { "id": "lawrence_of_arabia", "name": "Lawrence of Arabia", "subtitle": "1962", "value": 218 },
+    { "id": "schindlers_list", "name": "Schindler's List", "subtitle": "1993", "value": 195 },
+    { "id": "titanic", "name": "Titanic", "subtitle": "1997", "value": 194 },
+    { "id": "godfather_2", "name": "The Godfather Part II", "subtitle": "1974", "value": 202 },
+    { "id": "godfather", "name": "The Godfather", "subtitle": "1972", "value": 175 },
+    { "id": "oppenheimer", "name": "Oppenheimer", "subtitle": "2023", "value": 180 },
+    { "id": "interstellar", "name": "Interstellar", "subtitle": "2014", "value": 169 },
+    { "id": "dune_2", "name": "Dune: Part Two", "subtitle": "2024", "value": 166 },
+    { "id": "pulp_fiction", "name": "Pulp Fiction", "subtitle": "1994", "value": 154 },
+    { "id": "dark_knight", "name": "The Dark Knight", "subtitle": "2008", "value": 152 },
+    { "id": "space_odyssey", "name": "2001: A Space Odyssey", "subtitle": "1968", "value": 149 },
+    { "id": "inception", "name": "Inception", "subtitle": "2010", "value": 148 },
+    { "id": "goodfellas", "name": "Goodfellas", "subtitle": "1990", "value": 146 },
+    { "id": "shawshank", "name": "The Shawshank Redemption", "subtitle": "1994", "value": 142 },
+    { "id": "matrix", "name": "The Matrix", "subtitle": "1999", "value": 136 },
+    { "id": "parasite", "name": "Parasite", "subtitle": "2019", "value": 132 },
+    { "id": "jurassic_park", "name": "Jurassic Park", "subtitle": "1993", "value": 127 },
+    { "id": "spirited_away", "name": "Spirited Away", "subtitle": "2001", "value": 125 },
+    { "id": "star_wars", "name": "Star Wars: A New Hope", "subtitle": "1977", "value": 121 },
+    { "id": "citizen_kane", "name": "Citizen Kane", "subtitle": "1941", "value": 119 },
+    { "id": "alien", "name": "Alien", "subtitle": "1979", "value": 117 },
+    { "id": "back_to_future", "name": "Back to the Future", "subtitle": "1985", "value": 116 },
+    { "id": "casablanca", "name": "Casablanca", "subtitle": "1942", "value": 102 }
+  ]
+}

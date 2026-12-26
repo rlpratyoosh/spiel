@@ -1,0 +1,33 @@
+{
+  "deck_id": "countries",
+  "title": "World Countries",
+  "metric_label": "Population",
+  "unit": "M",
+  "source": "Approximate UN population estimates (millions)",
+  "items": [
+    { "id": "in", "name": "India", "subtitle": "Asia", "value": 1441.7 },
+    { "id": "cn", "name": "China", "subtitle": "Asia", "value": 1409.7 },
+    { "id": "us", "name": "United States", "subtitle": "North America", "value": 345.4 },
+    { "id": "id", "name": "Indonesia", "subtitle": "Asia", "value": 283.5 },
+    { "id": "pk", "name": "Pakistan", "subtitle": "Asia", "value": 251.3 },
+    { "id": "ng", "name": "Nigeria", "subtitle": "Africa", "value": 232.7 },
+    { "id": "br", "name": "Brazil", "subtitle": "South America", "value": 212.0 },
+    { "id": "bd", "name": "Bangladesh", "subtitle": "Asia", "value": 173.6 },
+    { "id": "ru", "name": "Russia", "subtitle": "Europe / Asia", "value": 144.8 },
+    { "id": "mx", "name": "Mexico", "subtitle": "North America", "value": 130.9 },
+    { "id": "jp", "name": "Japan", "subtitle": "Asia", "value": 123.8 },
+    { "id": "ph", "name": "Philippines", "subtitle": "Asia", "value": 115.8 },
+    { "id": "eg", "name": "Egypt", "subtitle": "Africa", "value": 116.5 },
+    { "id": "vn", "name": "Vietnam", "subtitle": "Asia", "value": 100.9 },
+    { "id": "de", "name": "Germany", "subtitle": "Europe", "value": 84.5 },
+    { "id": "fr", "name": "France", "subtitle": "Europe", "value": 66.5 },
+    { "id": "gb", "name": "United Kingdom", "subtitle": "Europe", "value": 69.1 },
+    { "id": "it", "name": "Italy", "subtitle": "Europe", "value": 59.3 },
+    { "id": "kr", "name": "South Korea", "subtitle": "Asia", "value": 51.7 },
+    { "id": "es", "name": "Spain", "subtitle": "Europe", "value": 47.9 },
+    { "id": "ca", "name": "Canada", "subtitle": "North America", "value": 40.1 },
+    { "id": "au", "name": "Australia", "subtitle": "Oceania", "value": 26.7 },
+    { "id": "nl", "name": "Netherlands", "subtitle": "Europe", "value": 18.2 },
+    { "id": "no", "name": "Norway", "subtitle": "Europe", "value": 5.6 }
+  ]
+}

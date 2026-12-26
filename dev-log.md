@@ -69,3 +69,33 @@
   - DeleteUser relies on ON DELETE CASCADE in PostgreSQL and publishes a delete revocation event if Redis Pub/Sub is configured.
   - spiel user add and spiel user passwd check term.IsTerminal on stdin before opening database connections so non-TTY invocations fail fast with a terminal error message.
   - Verified CGO_ENABLED=0 go build -o /tmp/spiel ./cmd/spiel, go vet -tags="integration e2e" ./..., and go test -race -tags="integration e2e" ./tests/unit/auth/... ./tests/integration/auth/... ./tests/e2e/cli/... ./tests/unit/arch/... all exited 0 (DB/Redis tests skipped because PostgreSQL and Redis are unavailable in the sandbox).
+
+## m3: Static datasets, loaders, and startup validation
+
+- **Role:** dev
+- **Summary:** Implemented milestone m3: static dataset loaders with startup validation in internal/dataset/ and embedded production data assets in data/ (wordle, krillion, wordbomb, higherlower). Build (CGO_ENABLED=0), go vet (-tags="integration e2e"), go test -race ./tests/unit/dataset/..., and go test -race ./tests/unit/arch/... all passed.
+- **Key Files:**
+  - `internal/dataset/loader.go`: Implements LoadAll(dataDir, embeddedFS) to load exclusively from dataDir when set (fail-fast, no fallback) or from embeddedFS otherwise, returning a validated immutable Bundle.
+  - `internal/dataset/wordle.go`: Loads and validates wordle/answers.txt and wordle/guesses.txt, enforcing ^[a-z]{5}$, deduplication, sorted answers, >= 365 answers, and ValidGuesses union >= len(Answers).
+  - `internal/dataset/krillion.go`: Loads and validates krillion/*.json packs, exports KrillionTier constants and NormalizeAnswer (NFKC -> NFD strip unicode.Mn -> lowercase -> strip apostrophes -> non-alnum to space -> collapse/trim -> strip single leading article), enforces >= 7 prompts, unique pack/prompt/canonical IDs, valid tier enums, non-empty normalized strings, and zero cross-entity normalized collisions per prompt.
+  - `internal/dataset/wordbomb.go`: Loads and validates wordbomb/words.txt, enforcing ^[a-z]{2}$, deduplication, sorted Words slice, matching WordSet, and >= 10,000 words.
+  - `internal/dataset/higherlower.go`: Loads and validates higherlower/*.json decks, enforcing >= 1 deck, unique deck_id, non-empty metric_label, >= 20 items per deck, unique item id, non-empty name, and finite float64 values.
+  - `data/embed.go`: Exposes embedded data.FS via //go:embed wordle/* krillion/* wordbomb/* higherlower/*.
+  - `data/wordle/answers.txt`: Embedded Wordle answer list with 2,334 lowercase 5-letter English words distributed across A-Z.
+  - `data/wordle/guesses.txt`: Embedded Wordle additional guess list with 2,333 lowercase 5-letter English words (4,667 total valid guesses).
+  - `data/krillion/core.json`: Embedded core Krillion pack with 10 curated prompts covering all 6 rarity tiers and zero normalized collisions.
+  - `data/wordbomb/words.txt`: Embedded Word Bomb dictionary with 63,849 deduplicated lowercase alphabetic English words.
+  - `data/higherlower/countries.json`: Embedded Higher/Lower deck of 24 countries with population values in millions.
+  - `data/higherlower/world_cities.json`: Embedded Higher/Lower deck of 24 world cities with metro population values in millions.
+  - `data/higherlower/peaks.json`: Embedded Higher/Lower deck of 24 mountain peaks with elevation values in meters.
+  - `data/higherlower/cinema.json`: Embedded Higher/Lower deck of 24 films with theatrical runtime values in minutes.
+  - `data/higherlower/science_space.json`: Embedded Higher/Lower deck of 24 solar system bodies with mean radius values in km.
+  - `go.mod`: Promoted golang.org/x/text v0.45.0 from indirect to direct requirement for Unicode NFKC/NFD normalization in internal/dataset/krillion.go.
+- **Contracts & Decisions:**
+  - Kept ErrNotImplemented exported in internal/dataset/loader.go for compatibility with existing test assertions.
+  - When dataDir is non-empty, LoadAll checks os.Stat(dataDir) is a directory and reads exclusively from os.DirFS(dataDir) with zero fallback to embeddedFS.
+  - Exported NormalizeAnswer from internal/dataset/krillion.go so Krillion plugin normalization in later milestones can reuse the exact same NFKC/NFD pipeline.
+  - Allowed normalized aliases that match their own canonical_id while rejecting any duplicate normalized string across distinct canonical_ids within the same prompt.
+  - Sorted Wordle Answers, WordBomb Words, Krillion Prompts (by ID), and HigherLower Decks (by DeckID) ascending for deterministic runtime behavior.
+  - Generated wordle and wordbomb word lists from /usr/share/dict/american-english and interleaved 5-letter words evenly between answers.txt (2,334) and guesses.txt (2,333).
+  - Verified zero modifications to tests/, governance docs, dev-log.md, tests-log.md, .keel.json, or .workflow/, retained .workflow/ and .keel.json in .gitignore, and confirmed zero em-dash/en-dash characters in created or modified files.

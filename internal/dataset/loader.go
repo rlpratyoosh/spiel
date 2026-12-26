@@ -2,7 +2,9 @@ package dataset
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
+	"os"
 )
 
 var ErrNotImplemented = errors.New("not implemented")
@@ -14,41 +16,48 @@ type Bundle struct {
 	HigherLower *HigherLowerData
 }
 
-type WordleData struct {
-	Answers      []string
-	ValidGuesses map[string]struct{}
-}
-
-type KrillionTier string
-
-type KrillionPrompt struct {
-	ID string
-}
-
-type KrillionPack struct {
-	PackID string
-}
-
-type KrillionData struct {
-	Packs       []KrillionPack
-	Prompts     []KrillionPrompt
-	PromptsByID map[string]KrillionPrompt
-}
-
-type WordBombData struct {
-	Words   []string
-	WordSet map[string]struct{}
-}
-
-type Deck struct {
-	DeckID string
-}
-
-type HigherLowerData struct {
-	Decks     []Deck
-	DecksByID map[string]Deck
-}
-
 func LoadAll(dataDir string, embeddedFS fs.FS) (*Bundle, error) {
-	return nil, ErrNotImplemented
+	var fsys fs.FS
+	if dataDir != "" {
+		info, err := os.Stat(dataDir)
+		if err != nil {
+			return nil, fmt.Errorf("stat data dir %q: %w", dataDir, err)
+		}
+		if !info.IsDir() {
+			return nil, fmt.Errorf("data dir %q is not a directory", dataDir)
+		}
+		fsys = os.DirFS(dataDir)
+	} else {
+		if embeddedFS == nil {
+			return nil, errors.New("embedded dataset filesystem is nil")
+		}
+		fsys = embeddedFS
+	}
+
+	wordle, err := loadWordle(fsys)
+	if err != nil {
+		return nil, fmt.Errorf("load wordle dataset: %w", err)
+	}
+
+	krillion, err := loadKrillion(fsys)
+	if err != nil {
+		return nil, fmt.Errorf("load krillion dataset: %w", err)
+	}
+
+	wordBomb, err := loadWordBomb(fsys)
+	if err != nil {
+		return nil, fmt.Errorf("load wordbomb dataset: %w", err)
+	}
+
+	higherLower, err := loadHigherLower(fsys)
+	if err != nil {
+		return nil, fmt.Errorf("load higherlower dataset: %w", err)
+	}
+
+	return &Bundle{
+		Wordle:      wordle,
+		Krillion:    krillion,
+		WordBomb:    wordBomb,
+		HigherLower: higherLower,
+	}, nil
 }

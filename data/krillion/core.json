@@ -1,0 +1,153 @@
+{
+  "pack_id": "core",
+  "title": "Spiel Core Pack",
+  "prompts": [
+    {
+      "id": "geo_coastal_city",
+      "text": "Name a coastal city",
+      "category": "geography",
+      "entries": [
+        { "canonical_id": "cc_01", "canonical": "Miami", "aliases": ["The Magic City"], "tier": "plankton" },
+        { "canonical_id": "cc_02", "canonical": "Sydney", "aliases": ["Harbour City"], "tier": "plankton" },
+        { "canonical_id": "cc_03", "canonical": "Barcelona", "aliases": ["BCN"], "tier": "too_clever" },
+        { "canonical_id": "cc_04", "canonical": "Lisbon", "aliases": ["Lisboa"], "tier": "too_clever" },
+        { "canonical_id": "cc_05", "canonical": "Busan", "aliases": ["Pusan"], "tier": "schooler" },
+        { "canonical_id": "cc_06", "canonical": "Marseille", "aliases": ["Marseilles"], "tier": "schooler" },
+        { "canonical_id": "cc_07", "canonical": "Kochi", "aliases": ["Cochin"], "tier": "rare" },
+        { "canonical_id": "cc_08", "canonical": "Gdansk", "aliases": ["Danzig"], "tier": "rare" },
+        { "canonical_id": "cc_09", "canonical": "Valparaiso", "aliases": ["Valparaíso"], "tier": "deep_cut" },
+        { "canonical_id": "cc_10", "canonical": "Tromso", "aliases": ["Tromsø"], "tier": "krillion" }
+      ]
+    },
+    {
+      "id": "music_instrument",
+      "text": "Name a musical instrument",
+      "category": "music",
+      "entries": [
+        { "canonical_id": "mi_01", "canonical": "Piano", "aliases": ["Grand Piano"], "tier": "plankton" },
+        { "canonical_id": "mi_02", "canonical": "Guitar", "aliases": ["Acoustic Guitar"], "tier": "plankton" },
+        { "canonical_id": "mi_03", "canonical": "Violin", "aliases": ["Fiddle"], "tier": "too_clever" },
+        { "canonical_id": "mi_04", "canonical": "Trumpet", "aliases": [], "tier": "too_clever" },
+        { "canonical_id": "mi_05", "canonical": "Oboe", "aliases": [], "tier": "schooler" },
+        { "canonical_id": "mi_06", "canonical": "Bassoon", "aliases": [], "tier": "schooler" },
+        { "canonical_id": "mi_07", "canonical": "Kalimba", "aliases": ["Thumb Piano"], "tier": "rare" },
+        { "canonical_id": "mi_08", "canonical": "Hurdy-Gurdy", "aliases": ["Wheel Fiddle"], "tier": "deep_cut" },
+        { "canonical_id": "mi_09", "canonical": "Theremin", "aliases": ["Etherphone"], "tier": "krillion" }
+      ]
+    },
+    {
+      "id": "food_root_veg",
+      "text": "Name a root vegetable",
+      "category": "food",
+      "entries": [
+        { "canonical_id": "rv_01", "canonical": "Carrot", "aliases": [], "tier": "plankton" },
+        { "canonical_id": "rv_02", "canonical": "Potato", "aliases": ["Spud"], "tier": "plankton" },
+        { "canonical_id": "rv_03", "canonical": "Beet", "aliases": ["Beetroot"], "tier": "too_clever" },
+        { "canonical_id": "rv_04", "canonical": "Turnip", "aliases": [], "tier": "schooler" },
+        { "canonical_id": "rv_05", "canonical": "Parsnip", "aliases": [], "tier": "rare" },
+        { "canonical_id": "rv_06", "canonical": "Rutabaga", "aliases": ["Swede"], "tier": "rare" },
+        { "canonical_id": "rv_07", "canonical": "Celeriac", "aliases": ["Celery Root"], "tier": "deep_cut" },
+        { "canonical_id": "rv_08", "canonical": "Salsify", "aliases": ["Oyster Plant"], "tier": "krillion" }
+      ]
+    },
+    {
+      "id": "space_body",
+      "text": "Name a planet or dwarf planet in the solar system",
+      "category": "space",
+      "entries": [
+        { "canonical_id": "sp_01", "canonical": "Mars", "aliases": ["Red Planet"], "tier": "plankton" },
+        { "canonical_id": "sp_02", "canonical": "Jupiter", "aliases": [], "tier": "plankton" },
+        { "canonical_id": "sp_03", "canonical": "Saturn", "aliases": [], "tier": "too_clever" },
+        { "canonical_id": "sp_04", "canonical": "Neptune", "aliases": [], "tier": "schooler" },
+        { "canonical_id": "sp_05", "canonical": "Pluto", "aliases": [], "tier": "schooler" },
+        { "canonical_id": "sp_06", "canonical": "Ceres", "aliases": [], "tier": "rare" },
+        { "canonical_id": "sp_07", "canonical": "Eris", "aliases": [], "tier": "deep_cut" },
+        { "canonical_id": "sp_08", "canonical": "Haumea", "aliases": [], "tier": "deep_cut" },
+        { "canonical_id": "sp_09", "canonical": "Makemake", "aliases": [], "tier": "krillion" }
+      ]
+    },
+    {
+      "id": "games_board",
+      "text": "Name a board game",
+      "category": "games",
+      "entries": [
+        { "canonical_id": "bg_01", "canonical": "Chess", "aliases": [], "tier": "plankton" },
+        { "canonical_id": "bg_02", "canonical": "Monopoly", "aliases": [], "tier": "plankton" },
+        { "canonical_id": "bg_03", "canonical": "Catan", "aliases": ["Settlers of Catan"], "tier": "too_clever" },
+        { "canonical_id": "bg_04", "canonical": "Carcassonne", "aliases": [], "tier": "schooler" },
+        { "canonical_id": "bg_05", "canonical": "Azul", "aliases": [], "tier": "rare" },
+        { "canonical_id": "bg_06", "canonical": "Hive", "aliases": [], "tier": "deep_cut" },
+        { "canonical_id": "bg_07", "canonical": "Tak", "aliases": [], "tier": "krillion" }
+      ]
+    },
+    {
+      "id": "science_element",
+      "text": "Name a chemical element",
+      "category": "science",
+      "entries": [
+        { "canonical_id": "ce_01", "canonical": "Gold", "aliases": ["Aurum"], "tier": "plankton" },
+        { "canonical_id": "ce_02", "canonical": "Oxygen", "aliases": [], "tier": "plankton" },
+        { "canonical_id": "ce_03", "canonical": "Mercury", "aliases": ["Quicksilver"], "tier": "too_clever" },
+        { "canonical_id": "ce_04", "canonical": "Neon", "aliases": [], "tier": "schooler" },
+        { "canonical_id": "ce_05", "canonical": "Tungsten", "aliases": ["Wolfram"], "tier": "rare" },
+        { "canonical_id": "ce_06", "canonical": "Bismuth", "aliases": [], "tier": "rare" },
+        { "canonical_id": "ce_07", "canonical": "Osmium", "aliases": [], "tier": "deep_cut" },
+        { "canonical_id": "ce_08", "canonical": "Astatine", "aliases": [], "tier": "krillion" }
+      ]
+    },
+    {
+      "id": "nature_freshwater_fish",
+      "text": "Name a freshwater fish",
+      "category": "nature",
+      "entries": [
+        { "canonical_id": "ff_01", "canonical": "Trout", "aliases": ["Rainbow Trout"], "tier": "plankton" },
+        { "canonical_id": "ff_02", "canonical": "Goldfish", "aliases": [], "tier": "plankton" },
+        { "canonical_id": "ff_03", "canonical": "Catfish", "aliases": [], "tier": "too_clever" },
+        { "canonical_id": "ff_04", "canonical": "Perch", "aliases": [], "tier": "schooler" },
+        { "canonical_id": "ff_05", "canonical": "Walleye", "aliases": [], "tier": "rare" },
+        { "canonical_id": "ff_06", "canonical": "Arapaima", "aliases": ["Pirarucu"], "tier": "deep_cut" },
+        { "canonical_id": "ff_07", "canonical": "Paddlefish", "aliases": ["Spoonbill Catfish"], "tier": "krillion" }
+      ]
+    },
+    {
+      "id": "sports_olympic",
+      "text": "Name an Olympic sport",
+      "category": "sports",
+      "entries": [
+        { "canonical_id": "os_01", "canonical": "Swimming", "aliases": [], "tier": "plankton" },
+        { "canonical_id": "os_02", "canonical": "Gymnastics", "aliases": [], "tier": "too_clever" },
+        { "canonical_id": "os_03", "canonical": "Fencing", "aliases": [], "tier": "schooler" },
+        { "canonical_id": "os_04", "canonical": "Curling", "aliases": [], "tier": "rare" },
+        { "canonical_id": "os_05", "canonical": "Biathlon", "aliases": [], "tier": "deep_cut" },
+        { "canonical_id": "os_06", "canonical": "Skeleton", "aliases": [], "tier": "krillion" }
+      ]
+    },
+    {
+      "id": "geo_river",
+      "text": "Name a major river",
+      "category": "geography",
+      "entries": [
+        { "canonical_id": "rv_11", "canonical": "Nile", "aliases": [], "tier": "plankton" },
+        { "canonical_id": "rv_12", "canonical": "Amazon", "aliases": [], "tier": "plankton" },
+        { "canonical_id": "rv_13", "canonical": "Danube", "aliases": ["Donau"], "tier": "too_clever" },
+        { "canonical_id": "rv_14", "canonical": "Thames", "aliases": [], "tier": "schooler" },
+        { "canonical_id": "rv_15", "canonical": "Mekong", "aliases": [], "tier": "rare" },
+        { "canonical_id": "rv_16", "canonical": "Zambezi", "aliases": [], "tier": "deep_cut" },
+        { "canonical_id": "rv_17", "canonical": "Okavango", "aliases": [], "tier": "krillion" }
+      ]
+    },
+    {
+      "id": "nature_tree",
+      "text": "Name a species of tree",
+      "category": "nature",
+      "entries": [
+        { "canonical_id": "tr_01", "canonical": "Oak", "aliases": [], "tier": "plankton" },
+        { "canonical_id": "tr_02", "canonical": "Maple", "aliases": [], "tier": "too_clever" },
+        { "canonical_id": "tr_03", "canonical": "Birch", "aliases": [], "tier": "schooler" },
+        { "canonical_id": "tr_04", "canonical": "Cypress", "aliases": [], "tier": "rare" },
+        { "canonical_id": "tr_05", "canonical": "Baobab", "aliases": [], "tier": "deep_cut" },
+        { "canonical_id": "tr_06", "canonical": "Wollemi Pine", "aliases": ["Wollemi"], "tier": "krillion" }
+      ]
+    }
+  ]
+}

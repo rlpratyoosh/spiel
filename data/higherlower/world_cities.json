@@ -1,0 +1,33 @@
+{
+  "deck_id": "world_cities",
+  "title": "World Cities",
+  "metric_label": "Metro Population",
+  "unit": "M",
+  "source": "Approximate metropolitan area population estimates (millions)",
+  "items": [
+    { "id": "tokyo", "name": "Tokyo", "subtitle": "Japan", "value": 37.1 },
+    { "id": "delhi", "name": "Delhi", "subtitle": "India", "value": 33.8 },
+    { "id": "shanghai", "name": "Shanghai", "subtitle": "China", "value": 29.9 },
+    { "id": "dhaka", "name": "Dhaka", "subtitle": "Bangladesh", "value": 23.9 },
+    { "id": "sao_paulo", "name": "Sao Paulo", "subtitle": "Brazil", "value": 22.8 },
+    { "id": "cairo", "name": "Cairo", "subtitle": "Egypt", "value": 22.6 },
+    { "id": "mexico_city", "name": "Mexico City", "subtitle": "Mexico", "value": 22.5 },
+    { "id": "beijing", "name": "Beijing", "subtitle": "China", "value": 22.2 },
+    { "id": "mumbai", "name": "Mumbai", "subtitle": "India", "value": 21.7 },
+    { "id": "osaka", "name": "Osaka", "subtitle": "Japan", "value": 19.0 },
+    { "id": "chongqing", "name": "Chongqing", "subtitle": "China", "value": 17.8 },
+    { "id": "karachi", "name": "Karachi", "subtitle": "Pakistan", "value": 17.6 },
+    { "id": "istanbul", "name": "Istanbul", "subtitle": "Turkey", "value": 16.0 },
+    { "id": "buenos_aires", "name": "Buenos Aires", "subtitle": "Argentina", "value": 15.6 },
+    { "id": "kolkata", "name": "Kolkata", "subtitle": "India", "value": 15.6 },
+    { "id": "manila", "name": "Manila", "subtitle": "Philippines", "value": 14.9 },
+    { "id": "lagos", "name": "Lagos", "subtitle": "Nigeria", "value": 16.5 },
+    { "id": "rio", "name": "Rio de Janeiro", "subtitle": "Brazil", "value": 13.8 },
+    { "id": "moscow", "name": "Moscow", "subtitle": "Russia", "value": 12.7 },
+    { "id": "paris", "name": "Paris", "subtitle": "France", "value": 11.3 },
+    { "id": "bangkok", "name": "Bangkok", "subtitle": "Thailand", "value": 11.2 },
+    { "id": "seoul", "name": "Seoul", "subtitle": "South Korea", "value": 10.0 },
+    { "id": "london", "name": "London", "subtitle": "United Kingdom", "value": 9.7 },
+    { "id": "new_york", "name": "New York", "subtitle": "United States", "value": 19.0 }
+  ]
+}

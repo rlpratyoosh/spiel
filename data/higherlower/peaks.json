@@ -1,0 +1,33 @@
+{
+  "deck_id": "peaks",
+  "title": "Mountain Peaks",
+  "metric_label": "Elevation",
+  "unit": "m",
+  "source": "Standard surveyed summit elevations above sea level",
+  "items": [
+    { "id": "everest", "name": "Mount Everest", "subtitle": "Himalayas", "value": 8849 },
+    { "id": "k2", "name": "K2", "subtitle": "Karakoram", "value": 8611 },
+    { "id": "kangchenjunga", "name": "Kangchenjunga", "subtitle": "Himalayas", "value": 8586 },
+    { "id": "lhotse", "name": "Lhotse", "subtitle": "Himalayas", "value": 8516 },
+    { "id": "makalu", "name": "Makalu", "subtitle": "Himalayas", "value": 8485 },
+    { "id": "cho_oyu", "name": "Cho Oyu", "subtitle": "Himalayas", "value": 8188 },
+    { "id": "manaslu", "name": "Manaslu", "subtitle": "Himalayas", "value": 8163 },
+    { "id": "nanga_parbat", "name": "Nanga Parbat", "subtitle": "Himalayas", "value": 8126 },
+    { "id": "annapurna", "name": "Annapurna I", "subtitle": "Himalayas", "value": 8091 },
+    { "id": "aconcagua", "name": "Aconcagua", "subtitle": "Andes", "value": 6961 },
+    { "id": "denali", "name": "Denali", "subtitle": "Alaska Range", "value": 6190 },
+    { "id": "kilimanjaro", "name": "Mount Kilimanjaro", "subtitle": "Tanzania", "value": 5895 },
+    { "id": "elbrus", "name": "Mount Elbrus", "subtitle": "Caucasus", "value": 5642 },
+    { "id": "mont_blanc", "name": "Mont Blanc", "subtitle": "Alps", "value": 4808 },
+    { "id": "matterhorn", "name": "Matterhorn", "subtitle": "Alps", "value": 4478 },
+    { "id": "whitney", "name": "Mount Whitney", "subtitle": "Sierra Nevada", "value": 4421 },
+    { "id": "rainier", "name": "Mount Rainier", "subtitle": "Cascades", "value": 4392 },
+    { "id": "mauna_kea", "name": "Mauna Kea", "subtitle": "Hawaii", "value": 4207 },
+    { "id": "fuji", "name": "Mount Fuji", "subtitle": "Japan", "value": 3776 },
+    { "id": "aoraki", "name": "Aoraki / Mount Cook", "subtitle": "New Zealand", "value": 3724 },
+    { "id": "etna", "name": "Mount Etna", "subtitle": "Italy", "value": 3357 },
+    { "id": "olympus", "name": "Mount Olympus", "subtitle": "Greece", "value": 2917 },
+    { "id": "kosciuszko", "name": "Mount Kosciuszko", "subtitle": "Australia", "value": 2228 },
+    { "id": "ben_nevis", "name": "Ben Nevis", "subtitle": "Scotland", "value": 1345 }
+  ]
+}

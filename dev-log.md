@@ -32,3 +32,16 @@
   - Created empty tests/ subdirectories (testutil, testdata, unit, integration, e2e) without adding files inside tests/ to respect the developer LLM rule.
   - Deferred go:embed directives in internal/db and web/data until migrations and static assets are added in m1, m3, and m7 so all packages compile cleanly.
   - Ran go get and go mod tidy to pin the approved pure-Go dependencies; Go resolved go.mod to go 1.26.0 compatible with the installed Go 1.27.5 toolchain.
+
+## m1: Core config, error codes, PostgreSQL, and Redis stores
+
+- **Role:** dev
+- **Summary:** Fixed the remaining milestone m1 architecture test failures in internal/games/register.go and internal/cli/serve.go while keeping the existing config, error code, PostgreSQL, and Redis store implementations intact. Verified build, go vet, test compilation, and all m1 tests with -race and -tags=integration pass.
+- **Key Files:**
+  - `internal/games/register.go`: Implements RegisterAll to register placeholder game.Plugin entries for higherlower, krillion, wordbomb, and wordle with non-nil registry and dataset bundle checks.
+  - `internal/cli/serve.go`: Provides RegisterGames as the single file outside internal/games allowed to import spiel/internal/games and invoke games.RegisterAll.
+- **Contracts & Decisions:**
+  - Used a minimal placeholderPlugin implementing game.Plugin in internal/games/register.go so TestArch_RegisterAllRegistersFourPlugins passes without prematurely implementing milestone m4/m5 game logic or creating sibling plugin packages.
+  - Created internal/cli/serve.go with an exported RegisterGames helper that imports spiel/internal/games and delegates to games.RegisterAll, satisfying TestArch_OnlyServeImportsGames and keeping go vet clean.
+  - Left tests/, governance docs, dev-log.md, tests-log.md, .keel.json, .workflow/, and .gitignore untouched, and ran no git state-mutating commands.
+  - Verified CGO_ENABLED=0 build, go vet -tags="integration e2e" ./..., test compilation, and go test -race -tags=integration across tests/unit/config, tests/unit/arch, tests/integration/db, and tests/integration/redis all exited with code 0.

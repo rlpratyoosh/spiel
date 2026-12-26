@@ -130,3 +130,17 @@
   - TestWebEmbed_ShellFilesPresent checks web/embed.go declares package web, //go:embed patterns (index.html, favicon.svg, css/*, js/*, js/components/*), and var FS embed.FS, and verifies all 22 required shell HTML/SVG/CSS/JS files from architecture.md exist and are non-empty.
   - Created only one new non-empty file under tests/ (tests/unit/web/security_test.go); no prior tests or files outside tests/ were modified, no git commit/checkout/reset/branch commands were run, and no long dashes (U+2014 or U+2013) were used.
   - Verified go vet ./tests/unit/web/... and go test -race -c -o /dev/null ./tests/unit/web/... passed with exit code 0, and go test -race -v ./tests/unit/web/... exited 1 with FAIL on all 5 test functions due to missing web/ directory.
+
+## m9: Per-game frontend plugins and bespoke themes
+
+- **Role:** test
+- **Summary:** Added upfront m9 unit tests in tests/unit/web/plugins_test.go and tests/unit/api/static_games_test.go covering all four frontend game plugins (wordle, krillion, wordbomb, higherlower), their web/embed.go inclusion, bespoke theme.css prefers-reduced-motion scoping, XSS/CSP/external-URL hygiene, and static handler serving/rejection of registered game assets. Verified both packages pass go vet and compile cleanly with go test -race -c, and fail red on the current m0 stubs for go test -race ./tests/unit/web/... ./tests/unit/api/....
+- **Key Files:**
+  - `tests/unit/web/plugins_test.go`: Validates web/embed.go includes games/* assets, all four web/games/<slug>/game.js and theme.css files exist and are non-empty, each game.js exports default with matching slug, themeClass, mount, and update/event/unmount hooks, each theme.css honors prefers-reduced-motion and scopes styles properly, and plugin JS/CSS files pass DOM-sink, inline-style, and external-URL hygiene checks.
+  - `tests/unit/api/static_games_test.go`: Registers stub game.Plugin implementations for wordle, krillion, wordbomb, and higherlower without importing internal/games/*, serves os.DirFS(web) via api.New(deps).Handler(), and asserts 200 responses with proper Content-Type for /games/<slug>/game.js and /games/<slug>/theme.css plus 404 (no index.html fallback) for disallowed files, unknown slugs, and path-traversal attempts.
+- **Contracts & Decisions:**
+  - Did not modify existing tests/unit/web/security_test.go or tests/unit/api/middleware_test.go; placed the m9 checks in new files tests/unit/web/plugins_test.go and tests/unit/api/static_games_test.go to honor the create-only rule under tests/.
+  - Because web/ does not exist yet on the current m0 stubs, tests/unit/api/static_games_test.go avoids importing spiel/web directly and loads web/ via os.DirFS while failing red on missing web/.
+  - Used a local stubGamePlugin implementing game.Plugin in tests/unit/api/static_games_test.go so the test registers all four launch slugs in game.Registry without violating plugin isolation by importing internal/games/*.
+  - Created only two new non-empty files under tests/; no prior tests or files outside tests/ were touched, no git commit/checkout/reset/branch commands were run, and no long dashes (U+2014 or U+2013) were used.
+  - Verified go vet ./tests/unit/web/... ./tests/unit/api/... and go test -race -c -o /dev/null passed with exit code 0, and go test -race -v ./tests/unit/web/... ./tests/unit/api/... exited 1 with FAIL in both packages on the current m0 stubs.

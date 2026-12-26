@@ -1,7 +1,9 @@
 package api_test
 
 import (
+	"bytes"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -11,6 +13,8 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+
+	"github.com/coder/websocket"
 
 	"spiel/internal/api"
 	"spiel/internal/apperr"
@@ -196,5 +200,55 @@ func TestStaticHandlers_NoAPIFallbackAndSlugCheck(t *testing.T) {
 	staticPath := filepath.Join(apiRepoRoot(t), "internal", "api", "static_handlers.go")
 	if _, err := os.Stat(staticPath); err != nil {
 		t.Fatalf("missing internal/api/static_handlers.go: %v", err)
+	}
+}
+
+func TestAccessLog_PreservesWebSocketHijack(t *testing.T) {
+	var logBuf bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&logBuf, nil))
+	handlerDone := make(chan struct{})
+
+	wsHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{
+			InsecureSkipVerify: true,
+		})
+		if err != nil {
+			t.Errorf("websocket.Accept failed: %v", err)
+			return
+		}
+		_ = conn.Close(websocket.StatusNormalClosure, "ok")
+	})
+
+	wrapped := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer close(handlerDone)
+		api.AccessLog(logger)(wsHandler).ServeHTTP(w, r)
+	})
+	srv := httptest.NewServer(wrapped)
+	defer srv.Close()
+
+	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http") + "/ws"
+	conn, resp, err := websocket.Dial(t.Context(), wsURL, nil)
+	if err != nil {
+		status := 0
+		if resp != nil {
+			status = resp.StatusCode
+		}
+		t.Fatalf("websocket.Dial failed (status %d): %v", status, err)
+	}
+	_ = conn.CloseNow()
+	<-handlerDone
+
+	var entry struct {
+		Status int    `json:"status"`
+		Path   string `json:"path"`
+	}
+	if err := json.Unmarshal(bytes.TrimSpace(logBuf.Bytes()), &entry); err != nil {
+		t.Fatalf("decode access log %q: %v", logBuf.String(), err)
+	}
+	if entry.Status != http.StatusSwitchingProtocols {
+		t.Errorf("logged status = %d, want %d", entry.Status, http.StatusSwitchingProtocols)
+	}
+	if entry.Path != "/ws" {
+		t.Errorf("logged path = %q, want /ws", entry.Path)
 	}
 }

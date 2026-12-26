@@ -230,6 +230,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		InsecureSkipVerify: true, // Origin strictly validated above by ValidateOrigin.
 	})
 	if err != nil {
+		if h.logger != nil {
+			h.logger.Warn("websocket accept failed", "err", err, "scope", scopeKey)
+		}
 		close(stopBuffer)
 		<-bufferDone
 		cleanupSub()

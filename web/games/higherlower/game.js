@@ -171,7 +171,7 @@ export default {
       roundBadge.textContent = totalRounds > 0
         ? `Round ${view.round_number || 1} / ${totalRounds}`
         : `Round ${view.round_number || 1}`;
-      variantBadge.textContent = view.variant || "streak";
+      variantBadge.textContent = view.mode === "solo" ? "Solo Endless" : (view.variant || "showdown");
 
       const pair = view.pair || {};
       deckTitleEl.textContent = pair.deck_title || "";
@@ -223,7 +223,17 @@ export default {
       nextBtn.hidden = !showNext;
 
       clearNode(playersList);
-      const sorted = [...players].sort((a, b) => (b.total_score || 0) - (a.total_score || 0));
+      const sorted = [...players].sort((a, b) => {
+        if (view.variant === "elimination" && view.mode !== "solo") {
+          if ((b.rounds_survived || 0) !== (a.rounds_survived || 0)) {
+            return (b.rounds_survived || 0) - (a.rounds_survived || 0);
+          }
+          if ((b.cumulative_speed_bonus || 0) !== (a.cumulative_speed_bonus || 0)) {
+            return (b.cumulative_speed_bonus || 0) - (a.cumulative_speed_bonus || 0);
+          }
+        }
+        return (b.total_score || 0) - (a.total_score || 0);
+      });
       for (const p of sorted) {
         const isSelf = p.user_id === currentUserId;
         const row = makeEl("div", isSelf ? "hl-player hl-player--self" : "hl-player");
@@ -268,7 +278,11 @@ export default {
       event(evt) {
         if (!evt || !evt.type) return;
         if (evt.type === "round_reveal") {
-          if (ctx.audioCue) ctx.audioCue("click");
+          if (ctx.audioCue && view && Array.isArray(view.players)) {
+            const self = view.players.find((p) => p.user_id === currentUserId);
+            const ok = Boolean(self && self.round_pick && self.round_pick.correct);
+            ctx.audioCue(ok ? "correct" : "error");
+          }
         }
       },
       unmount() {

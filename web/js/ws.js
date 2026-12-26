@@ -1,6 +1,7 @@
 const MAX_BACKOFF_MS = 10000;
 const BASE_BACKOFF_MS = 500;
 const PING_INTERVAL_MS = 20000;
+const MAX_RECONNECT_ATTEMPTS = 8;
 
 export class SpielSocket {
   constructor(target, handlers = {}) {
@@ -73,29 +74,37 @@ export class SpielSocket {
 
     if (msg.type === "pong" && payload) {
       const now = Date.now();
-      const serverNow = Number(payload.server_now_ms || payload.server_ms || 0);
-      const clientSent = Number(payload.client_sent_ms || payload.sent_ms || 0);
-      if (serverNow > 0 && clientSent > 0) {
-        const rtt = Math.max(0, now - clientSent);
-        this.clockOffsetMs = serverNow - (clientSent + rtt / 2);
+      const serverNow = Number(payload.server_now_ms || 0);
+      const clientTS = Number(payload.client_ts || 0);
+      if (serverNow > 0 && clientTS > 0) {
+        const rtt = Math.max(0, now - clientTS);
+        this.clockOffsetMs = serverNow - (clientTS + rtt / 2);
       }
       return;
     }
 
     if (msg.type === "room.snapshot" && payload) {
-      const seq = Number(payload.seq || 0);
+      const seq = Number(payload.seq || msg.seq || 0);
       if (seq > 0) {
         if (seq < this.lastSeq) return;
         this.lastSeq = seq;
       }
-      if (payload.server_now_ms) {
-        this.clockOffsetMs = Number(payload.server_now_ms) - Date.now();
+      if (payload.server_now_ms || msg.server_now_ms) {
+        this.clockOffsetMs = Number(payload.server_now_ms || msg.server_now_ms) - Date.now();
       }
       if (this.handlers.onSnapshot) this.handlers.onSnapshot(payload);
       return;
     }
 
     if (msg.type === "game.state" && payload) {
+      const seq = Number(msg.seq || 0);
+      if (seq > 0) {
+        if (seq < this.lastSeq) return;
+        this.lastSeq = seq;
+      }
+      if (msg.server_now_ms) {
+        this.clockOffsetMs = Number(msg.server_now_ms) - Date.now();
+      }
       if (this.handlers.onGameState) this.handlers.onGameState(payload);
       return;
     }
@@ -116,6 +125,16 @@ export class SpielSocket {
   }
 
   _scheduleReconnect() {
+    if (this.reconnectAttempts >= MAX_RECONNECT_ATTEMPTS) {
+      this._emitStatus("disconnected");
+      if (this.handlers.onError) {
+        this.handlers.onError({ code: "connection_failed", message: "Unable to connect to session." });
+      }
+      if (this.handlers.onForceClose) {
+        this.handlers.onForceClose(1006, "connection_failed");
+      }
+      return;
+    }
     this._emitStatus("reconnecting");
     const exp = Math.min(MAX_BACKOFF_MS, BASE_BACKOFF_MS * (2 ** this.reconnectAttempts));
     const jitter = Math.floor(Math.random() * 250);
@@ -153,12 +172,16 @@ export class SpielSocket {
       return false;
     }
     const envelope = payload === undefined ? { type } : { type, payload };
-    this.ws.send(JSON.stringify(envelope));
-    return true;
+    try {
+      this.ws.send(JSON.stringify(envelope));
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   sendPing() {
-    this.send("ping", { client_sent_ms: Date.now() });
+    this.send("ping", { client_ts: Date.now() });
   }
 
   serverNowMs() {

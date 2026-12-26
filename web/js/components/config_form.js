@@ -99,6 +99,9 @@ export function renderConfigForm({ schema = [], values = {}, disabled = false, o
         let next = parsed;
         if (field.min != null && next < field.min) next = field.min;
         if (field.max != null && next > field.max) next = field.max;
+        if (field.key === "round_seconds" && field.min === 0 && field.max === 600 && next > 0 && next < 60) {
+          next = next < 30 ? 0 : 60;
+        }
         input.value = String(next);
         current[field.key] = next;
         emitChange();

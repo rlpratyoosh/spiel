@@ -29,10 +29,24 @@ export function createScoreboard({ currentUserId } = {}) {
     onClick: () => setOpen(!open),
   }, "Scores");
 
+  const onKeyDown = (evt) => {
+    if (open && evt.key === "Escape") {
+      setOpen(false);
+    }
+  };
+  document.addEventListener("keydown", onKeyDown);
+
   function setOpen(next) {
     open = Boolean(next);
     panelEl.classList.toggle("scoreboard-panel--open", open);
     toggleBtn.setAttribute("aria-expanded", open ? "true" : "false");
+    if (window.matchMedia && window.matchMedia("(max-width: 900px)").matches) {
+      panelEl.setAttribute("aria-hidden", open ? "false" : "true");
+      if ("inert" in panelEl) panelEl.inert = !open;
+    } else {
+      panelEl.removeAttribute("aria-hidden");
+      if ("inert" in panelEl) panelEl.inert = false;
+    }
   }
 
   function update(players = [], sessionScores = {}) {
@@ -72,5 +86,8 @@ export function createScoreboard({ currentUserId } = {}) {
     toggleBtn,
     update,
     setOpen,
+    destroy() {
+      document.removeEventListener("keydown", onKeyDown);
+    },
   };
 }

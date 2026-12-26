@@ -1,3 +1,9 @@
+let unauthorizedHandler = null;
+
+export function setUnauthorizedHandler(fn) {
+  unauthorizedHandler = typeof fn === "function" ? fn : null;
+}
+
 export class ApiError extends Error {
   constructor(status, code, message, retryAfter = 0) {
     super(message || code || `HTTP ${status}`);
@@ -37,6 +43,9 @@ export async function request(method, path, body = undefined) {
     const code = data?.error?.code || data?.code || "HTTP_ERROR";
     const msg = data?.error?.message || data?.message || `Request failed (${res.status})`;
     const retryAfter = Number(res.headers.get("Retry-After") || data?.error?.retry_after || 0);
+    if (res.status === 401 && unauthorizedHandler && !path.startsWith("/api/auth/login") && !path.startsWith("/api/auth/me")) {
+      unauthorizedHandler();
+    }
     throw new ApiError(res.status, code, msg, retryAfter);
   }
 

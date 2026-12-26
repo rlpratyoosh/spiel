@@ -11,10 +11,12 @@ export function renderLobby(containerEl, { router, user, games = [], roomCode, s
   const currentUserId = user?.id || "";
 
   let snapshot = null;
+  let prevStatus = null;
   let lastGameState = null;
   let lastMatchFinished = null;
   let mountedGame = null;
   let mountingSlug = null;
+  let disposed = false;
   let draftConfig = {};
 
   const scoreboard = createScoreboard({ currentUserId });
@@ -42,10 +44,12 @@ export function renderLobby(containerEl, { router, user, games = [], roomCode, s
     class: "btn btn--danger btn--sm",
     type: "button",
     onClick: () => {
-      if (!isSolo) {
-        socket.send("lobby.leave", {});
+      const sent = socket.send("lobby.leave", {});
+      if (sent) {
+        window.setTimeout(() => socket.close(), 50);
+      } else {
+        socket.close();
       }
-      socket.close();
       router.navigate("/");
     },
   }, isSolo ? "Back to hub" : "Leave room");
@@ -79,16 +83,20 @@ export function renderLobby(containerEl, { router, user, games = [], roomCode, s
         else setText(connLabel, "Connecting...");
       },
       onSnapshot(nextSnap) {
+        const nextStatus = nextSnap.status;
         snapshot = nextSnap;
         if (nextSnap.game_config && typeof nextSnap.game_config === "object") {
           draftConfig = { ...nextSnap.game_config };
         }
-        if (nextSnap.game_state) {
+        if (nextStatus === "lobby" || (prevStatus !== "playing" && nextStatus === "playing")) {
+          lastGameState = nextSnap.game_state || null;
+        } else if (nextSnap.game_state) {
           lastGameState = nextSnap.game_state;
         }
-        if (nextSnap.status !== "finished") {
+        if (nextStatus !== "postmatch") {
           lastMatchFinished = null;
         }
+        prevStatus = nextStatus;
         scoreboard.update(nextSnap.players || [], nextSnap.session_scores || {});
         renderBody();
       },
@@ -105,6 +113,15 @@ export function renderLobby(containerEl, { router, user, games = [], roomCode, s
       },
       onMatchFinished(payload) {
         lastMatchFinished = payload;
+        if (snapshot) {
+          snapshot = {
+            ...snapshot,
+            status: "postmatch",
+            session_scores: payload?.session_scores || snapshot.session_scores || {},
+          };
+          prevStatus = "postmatch";
+          scoreboard.update(snapshot.players || [], snapshot.session_scores || {});
+        }
         if (audioCue) audioCue("win");
         renderBody();
       },
@@ -135,18 +152,28 @@ export function renderLobby(containerEl, { router, user, games = [], roomCode, s
   }
 
   function findGameItem(slug) {
-    return games.find((g) => g.meta?.slug === slug) || games[0] || null;
+    if (!slug) return null;
+    return games.find((g) => g.meta?.slug === slug) || null;
   }
 
   function renderLobbyView() {
     unmountActiveGame();
+
+    const activeEl = document.activeElement;
+    const focusedId = activeEl && bodyEl.contains(activeEl) && activeEl.id ? activeEl.id : null;
+    const selStart = focusedId && typeof activeEl.selectionStart === "number" ? activeEl.selectionStart : null;
+    const selEnd = focusedId && typeof activeEl.selectionEnd === "number" ? activeEl.selectionEnd : null;
+
     clear(bodyEl);
 
     const players = snapshot.players || [];
     const me = players.find((p) => p.user_id === currentUserId);
     const isHost = Boolean(snapshot.host_id === currentUserId || me?.is_host);
     const selectedItem = findGameItem(snapshot.selected_game);
-    const selectedSlug = selectedItem?.meta?.slug || snapshot.selected_game;
+    const selectedSlug = selectedItem?.meta?.slug || snapshot.selected_game || "";
+    const minPlayers = selectedItem?.meta?.min_players || 1;
+    const maxPlayers = selectedItem?.meta?.max_players || 16;
+    const countOk = Boolean(selectedItem) && players.length >= minPlayers && players.length <= maxPlayers;
 
     const picker = el("div", { class: "game-picker" },
       games.map((item) => {
@@ -169,17 +196,19 @@ export function renderLobby(containerEl, { router, user, games = [], roomCode, s
       }),
     );
 
-    const configForm = renderConfigForm({
-      schema: selectedItem?.config_schema || [],
-      values: draftConfig,
-      disabled: !isHost,
-      onChange: (nextCfg) => {
-        draftConfig = nextCfg;
-        if (isHost) {
-          socket.send("lobby.select_game", { game_slug: selectedSlug, config: nextCfg });
-        }
-      },
-    });
+    const configForm = selectedItem
+      ? renderConfigForm({
+          schema: selectedItem?.config_schema || [],
+          values: draftConfig,
+          disabled: !isHost,
+          onChange: (nextCfg) => {
+            draftConfig = nextCfg;
+            if (isHost && selectedSlug) {
+              socket.send("lobby.select_game", { game_slug: selectedSlug, config: nextCfg });
+            }
+          },
+        })
+      : el("p", { class: "muted" }, isHost ? "Pick a game above to configure settings." : "Waiting for the host to pick a game.");
 
     const readyBtn = !isHost && me
       ? el("button", {
@@ -191,10 +220,15 @@ export function renderLobby(containerEl, { router, user, games = [], roomCode, s
         }, me.ready ? "Not ready" : "Ready up")
       : null;
 
+    const startHint = isHost && selectedItem && !countOk
+      ? el("span", { class: "muted" }, `Needs ${minPlayers}-${maxPlayers} players (currently ${players.length}).`)
+      : null;
+
     const startBtn = isHost
       ? el("button", {
           class: "btn btn--primary",
           type: "button",
+          disabled: !countOk,
           onClick: () => {
             if (audioCue) audioCue("start");
             socket.send("lobby.start", {});
@@ -204,9 +238,20 @@ export function renderLobby(containerEl, { router, user, games = [], roomCode, s
 
     const playerList = el("ul", { class: "player-list" },
       players.map((p) => {
-        const disconnected = p.status === "disconnected";
-        const rowCls = disconnected ? "player-row player-row--disconnected" : "player-row";
+        const isReconnecting = p.status === "reconnecting";
+        const isSpectating = p.status === "spectating";
+        const isForfeited = p.status === "forfeited";
+        const rowCls = (isReconnecting || isForfeited) ? "player-row player-row--disconnected" : "player-row";
         const canKick = isHost && p.user_id !== currentUserId;
+        const statusBadge = isReconnecting
+          ? el("span", { class: "badge badge--warning" }, "Reconnecting")
+          : isForfeited
+            ? el("span", { class: "badge badge--warning" }, "Left")
+            : isSpectating
+              ? el("span", { class: "badge" }, "Spectating")
+              : p.ready || p.is_host
+                ? el("span", { class: "badge badge--success" }, "Ready")
+                : el("span", { class: "badge" }, "Waiting");
         return el("li", { class: rowCls },
           el("div", { class: "player-row__identity" },
             avatarBadge(p.display_name || p.username, p.avatar_color, "avatar--sm"),
@@ -214,11 +259,7 @@ export function renderLobby(containerEl, { router, user, games = [], roomCode, s
             p.is_host ? el("span", { class: "badge badge--accent" }, "Host") : null,
           ),
           el("div", { class: "player-row__meta" },
-            disconnected
-              ? el("span", { class: "badge badge--warning" }, "Offline")
-              : p.ready || p.is_host
-                ? el("span", { class: "badge badge--success" }, "Ready")
-                : el("span", { class: "badge" }, "Waiting"),
+            statusBadge,
             canKick
               ? el("button", {
                   class: "btn btn--danger btn--sm",
@@ -241,7 +282,7 @@ export function renderLobby(containerEl, { router, user, games = [], roomCode, s
           el("h2", { class: "lobby-panel__title" }, "Match settings"),
           configForm,
         ),
-        el("div", { class: "lobby-footer" }, startBtn, readyBtn),
+        el("div", { class: "lobby-footer" }, startHint, startBtn, readyBtn),
       ),
       el("div", { class: "lobby-side" },
         el("section", { class: "card" },
@@ -255,6 +296,20 @@ export function renderLobby(containerEl, { router, user, games = [], roomCode, s
     );
 
     bodyEl.appendChild(layout);
+
+    if (focusedId) {
+      const nextFocused = document.getElementById(focusedId);
+      if (nextFocused && typeof nextFocused.focus === "function") {
+        nextFocused.focus();
+        if (selStart != null && selEnd != null && typeof nextFocused.setSelectionRange === "function") {
+          try {
+            nextFocused.setSelectionRange(selStart, selEnd);
+          } catch {
+            // Ignore non-text inputs (e.g. number).
+          }
+        }
+      }
+    }
   }
 
   function renderPlayingView() {
@@ -279,13 +334,15 @@ export function renderLobby(containerEl, { router, user, games = [], roomCode, s
       : el("div", { class: "stage-layout" }, stageEl, scoreboard.panelEl);
     bodyEl.appendChild(layout);
 
+    const me = (snapshot.players || []).find((p) => p.user_id === currentUserId);
+    const isSpectator = Boolean(me && (me.status === "spectating" || me.status === "forfeited"));
     mountingSlug = slug;
     const ctx = {
       sendAction(type, payload = {}) {
         socket.send("game.action", { type, payload });
       },
       currentUser: user,
-      isSpectator: false,
+      isSpectator,
       roomMeta: snapshot,
       audioCue,
       serverNowMs: () => socket.serverNowMs(),
@@ -293,7 +350,7 @@ export function renderLobby(containerEl, { router, user, games = [], roomCode, s
 
     mountGame(stageEl, slug, ctx)
       .then((handle) => {
-        if (mountingSlug !== slug) {
+        if (disposed || mountingSlug !== slug) {
           handle.unmount();
           return;
         }
@@ -303,6 +360,7 @@ export function renderLobby(containerEl, { router, user, games = [], roomCode, s
         }
       })
       .catch((err) => {
+        if (disposed || mountingSlug !== slug) return;
         clear(stageEl);
         stageEl.appendChild(el("div", { class: "error-banner" }, err?.message || "Failed to load game plugin."));
       });
@@ -315,15 +373,31 @@ export function renderLobby(containerEl, { router, user, games = [], roomCode, s
     const players = snapshot.players || [];
     const byId = new Map(players.map((p) => [p.user_id, p]));
     const isHost = Boolean(snapshot.host_id === currentUserId);
-    const resultRows = Array.isArray(lastMatchFinished?.players)
-      ? lastMatchFinished.players
+    const isDaily = snapshot.mode === "daily";
+    const canPlayAgain = isDaily ? false : (isSolo || isHost);
+    const deltas = lastMatchFinished?.session_scores_delta || {};
+    const apiPlayers = Array.isArray(lastMatchFinished?.result?.players)
+      ? lastMatchFinished.result.players
+      : Array.isArray(lastMatchFinished?.players)
+        ? lastMatchFinished.players
+        : null;
+    const resultRows = apiPlayers
+      ? apiPlayers
       : Object.entries(snapshot.session_scores || {}).map(([id, score]) => ({
           user_id: id,
           score,
           rank: 0,
         }));
 
-    const rowsSorted = [...resultRows].sort((a, b) => (b.score || 0) - (a.score || 0));
+    const rowsSorted = [...resultRows].sort((a, b) => {
+      const ra = Number(a.rank || 0);
+      const rb = Number(b.rank || 0);
+      if (ra > 0 && rb > 0 && ra !== rb) return ra - rb;
+      return (b.score || 0) - (a.score || 0);
+    });
+
+    const showDeltas = !isSolo && Object.keys(deltas).length > 0;
+    const streakVal = lastMatchFinished?.updated_personal_streak;
 
     const table = el("div", { class: "table-wrap" },
       el("table", { class: "data-table" },
@@ -332,30 +406,51 @@ export function renderLobby(containerEl, { router, user, games = [], roomCode, s
             el("th", null, "Rank"),
             el("th", null, "Player"),
             el("th", null, "Score"),
+            showDeltas ? el("th", null, "Session +/-") : null,
           ),
         ),
         el("tbody", null,
           rowsSorted.map((row, idx) => {
             const p = byId.get(row.user_id) || {};
             const isSelf = row.user_id === currentUserId;
+            const delta = Number(deltas[row.user_id] ?? 0);
             return el("tr", { class: isSelf ? "data-table__row--self" : "" },
               el("td", { class: "tabular-nums" }, String(row.rank || idx + 1)),
               el("td", null,
                 el("span", { class: "data-table__player" },
                   avatarBadge(p.display_name || p.username || "?", p.avatar_color, "avatar--sm"),
                   el("span", null, p.display_name || p.username || row.user_id),
+                  row.won ? el("span", { class: "badge badge--success" }, "Winner") : null,
                 ),
               ),
               el("td", { class: "tabular-nums" }, String(row.score ?? 0)),
+              showDeltas
+                ? el("td", { class: "tabular-nums" }, delta > 0 ? `+${delta}` : String(delta))
+                : null,
             );
           }),
         ),
       ),
     );
 
-    const returnBtn = !isSolo && isHost
+    const streakNote = typeof streakVal === "number" && streakVal > 0
+      ? el("p", { class: "badge badge--accent" }, `Streak: ${streakVal}`)
+      : null;
+
+    const playAgainBtn = canPlayAgain
       ? el("button", {
           class: "btn btn--primary",
+          type: "button",
+          onClick: () => {
+            if (audioCue) audioCue("start");
+            socket.send("lobby.start", {});
+          },
+        }, "Play again")
+      : null;
+
+    const returnBtn = !isSolo && isHost
+      ? el("button", {
+          class: "btn",
           type: "button",
           onClick: () => socket.send("lobby.return_to_lobby", {}),
         }, "Return to lobby")
@@ -369,8 +464,9 @@ export function renderLobby(containerEl, { router, user, games = [], roomCode, s
 
     const card = el("section", { class: "card finished-card" },
       el("h2", { class: "finished-card__title" }, "Match complete"),
+      streakNote,
       table,
-      el("div", { class: "finished-card__actions" }, returnBtn, hubBtn),
+      el("div", { class: "finished-card__actions" }, playAgainBtn, returnBtn, hubBtn),
     );
 
     bodyEl.appendChild(card);
@@ -386,7 +482,7 @@ export function renderLobby(containerEl, { router, user, games = [], roomCode, s
       renderLobbyView();
     } else if (snapshot.status === "playing") {
       renderPlayingView();
-    } else if (snapshot.status === "finished") {
+    } else if (snapshot.status === "postmatch") {
       renderFinishedView();
     } else {
       renderLobbyView();
@@ -397,6 +493,8 @@ export function renderLobby(containerEl, { router, user, games = [], roomCode, s
   socket.connect();
 
   return () => {
+    disposed = true;
+    scoreboard.destroy();
     unmountActiveGame();
     socket.close();
     clear(containerEl);

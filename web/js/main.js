@@ -13,6 +13,8 @@ import { showToast } from "./components/toast.js";
 const appRoot = document.getElementById("app");
 let activeCleanup = null;
 let router = null;
+let routeSeq = 0;
+let pendingReturnPath = null;
 
 function runCleanup() {
   if (typeof activeCleanup === "function") {
@@ -107,15 +109,22 @@ async function ensureGamesLoaded() {
 }
 
 async function renderRoute(route) {
+  const mySeq = ++routeSeq;
   runCleanup();
   const { user } = getState();
 
   if (!user && route.name !== "login") {
+    const currentPath = window.location.pathname + window.location.search;
+    if (currentPath && currentPath !== "/login") {
+      pendingReturnPath = currentPath;
+    }
     router.navigate("/login", { replace: true });
     return;
   }
   if (user && route.name === "login") {
-    router.navigate("/", { replace: true });
+    const dest = pendingReturnPath || "/";
+    pendingReturnPath = null;
+    router.navigate(dest, { replace: true });
     return;
   }
 
@@ -126,13 +135,17 @@ async function renderRoute(route) {
       onSuccess: async (loggedInUser) => {
         setState({ user: loggedInUser });
         await ensureGamesLoaded();
-        router.navigate("/", { replace: true });
+        if (mySeq !== routeSeq) return;
+        const dest = pendingReturnPath || "/";
+        pendingReturnPath = null;
+        router.navigate(dest, { replace: true });
       },
     });
     return;
   }
 
   await ensureGamesLoaded();
+  if (mySeq !== routeSeq) return;
 
   const wide = route.name === "room" || route.name === "solo";
   const mainEl = el("main", { class: wide ? "app-main app-main--wide" : "app-main" });
@@ -172,6 +185,17 @@ async function renderRoute(route) {
 }
 
 async function bootstrap() {
+  api.setUnauthorizedHandler(() => {
+    setState({ user: null, room: null, gameState: null });
+    if (router) {
+      const currentPath = window.location.pathname + window.location.search;
+      if (currentPath && currentPath !== "/login") {
+        pendingReturnPath = currentPath;
+      }
+      router.navigate("/login", { replace: true });
+    }
+  });
+
   clear(appRoot);
   appRoot.appendChild(el("div", { class: "loading-state" }, "Loading spiel..."));
 

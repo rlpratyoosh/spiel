@@ -7,26 +7,46 @@ export function renderLeaderboard(containerEl, { router, user, games = [], slug 
 
   const activeSlug = slug || games[0]?.meta?.slug || "wordle";
 
-  const tabs = el("div", { class: "tab-strip", role: "tablist", "aria-label": "Game leaderboards" },
-    games.map((g) => {
-      const s = g.meta?.slug || "";
-      const isSelected = s === activeSlug;
-      return el("button", {
-        class: `btn btn--sm${isSelected ? " btn--active" : ""}`,
-        type: "button",
-        role: "tab",
-        "aria-selected": isSelected ? "true" : "false",
-        onClick: () => router.navigate(`/leaderboard/${encodeURIComponent(s)}`),
-      }, g.meta?.name || s);
-    }),
-  );
+  const panelId = `leaderboard-panel-${activeSlug}`;
+  const tabEls = games.map((g, idx) => {
+    const s = g.meta?.slug || "";
+    const isSelected = s === activeSlug;
+    return el("button", {
+      class: `btn btn--sm${isSelected ? " btn--active" : ""}`,
+      type: "button",
+      role: "tab",
+      id: `leaderboard-tab-${s}`,
+      "aria-selected": isSelected ? "true" : "false",
+      "aria-controls": panelId,
+      tabindex: isSelected ? "0" : "-1",
+      onClick: () => router.navigate(`/leaderboard/${encodeURIComponent(s)}`),
+      onKeydown: (evt) => {
+        if (evt.key === "ArrowRight" || evt.key === "ArrowLeft") {
+          evt.preventDefault();
+          const dir = evt.key === "ArrowRight" ? 1 : -1;
+          const next = (idx + dir + games.length) % games.length;
+          const nextSlug = games[next]?.meta?.slug;
+          if (nextSlug) {
+            router.navigate(`/leaderboard/${encodeURIComponent(nextSlug)}`);
+          }
+        }
+      },
+    }, g.meta?.name || s);
+  });
+
+  const tabs = el("div", { class: "tab-strip", role: "tablist", "aria-label": "Game leaderboards" }, tabEls);
 
   const header = el("section", { class: "section-header" },
     el("h1", { class: "section-header__title" }, "Leaderboard"),
     tabs,
   );
 
-  const panel = el("section", { class: "card" },
+  const panel = el("section", {
+    class: "card",
+    id: panelId,
+    role: "tabpanel",
+    "aria-labelledby": `leaderboard-tab-${activeSlug}`,
+  },
     el("div", { class: "loading-state" }, "Loading leaderboard..."),
   );
 

@@ -20,6 +20,7 @@ export default {
     let view = null;
     let timerId = null;
     let typingTimerId = null;
+    let boomTimerId = null;
     let lastDraftSent = "";
     let liveDraftOverride = null;
 
@@ -54,7 +55,7 @@ export default {
     const input = makeEl("input", "wb-input");
     input.type = "text";
     input.autocomplete = "off";
-    input.maxLength = 40;
+    input.maxLength = 64;
     input.placeholder = "Type a word with the fragment...";
     const submitBtn = makeEl("button", "wb-submit", "Send");
     submitBtn.type = "submit";
@@ -94,7 +95,7 @@ export default {
       typingTimerId = window.setTimeout(() => {
         typingTimerId = null;
         if (!isMyTurn()) return;
-        const draft = input.value.slice(0, 40);
+        const draft = input.value.slice(0, 64);
         if (draft !== lastDraftSent) {
           lastDraftSent = draft;
           ctx.sendAction("typing", { draft });
@@ -256,7 +257,11 @@ export default {
         } else if (evt.type === "bomb_exploded") {
           setFeedback("Boom! A life was lost.", "error");
           arena.classList.add("wb-arena--boom");
-          window.setTimeout(() => arena.classList.remove("wb-arena--boom"), 400);
+          if (boomTimerId != null) window.clearTimeout(boomTimerId);
+          boomTimerId = window.setTimeout(() => {
+            boomTimerId = null;
+            arena.classList.remove("wb-arena--boom");
+          }, 400);
           if (ctx.audioCue) ctx.audioCue("error");
         }
       },
@@ -268,6 +273,10 @@ export default {
         if (typingTimerId != null) {
           window.clearTimeout(typingTimerId);
           typingTimerId = null;
+        }
+        if (boomTimerId != null) {
+          window.clearTimeout(boomTimerId);
+          boomTimerId = null;
         }
       },
     };

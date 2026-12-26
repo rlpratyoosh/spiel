@@ -92,12 +92,20 @@ export default {
       feedbackEl.className = tone ? `krillion-feedback krillion-feedback--${tone}` : "krillion-feedback";
     }
 
+    const encoder = typeof TextEncoder === "function" ? new TextEncoder() : null;
+
     form.addEventListener("submit", (evt) => {
       evt.preventDefault();
       if (!view || view.phase !== "active" || view.finished) return;
       const answer = input.value.trim();
       if (!answer) {
         setFeedback("Enter an answer first.", "error");
+        return;
+      }
+      const byteLen = encoder ? encoder.encode(answer).length : answer.length;
+      if (byteLen > 120) {
+        setFeedback("Answer is too long (max 120 bytes).", "error");
+        if (ctx.audioCue) ctx.audioCue("error");
         return;
       }
       ctx.sendAction("submit_answer", { answer });
@@ -117,7 +125,7 @@ export default {
         return;
       }
       const remMs = Math.max(0, endMs - nowMs);
-      const totalSec = view.phase === "preview" ? (view.preview_seconds || 3) : (view.round_seconds || 30);
+      const totalSec = view.phase === "preview" ? (view.preview_seconds || 3) : (view.round_seconds || 25);
       const totalMs = Math.max(1000, totalSec * 1000);
       timerEl.textContent = `${Math.ceil(remMs / 1000)}s`;
       progressEl.max = 100;
@@ -149,9 +157,13 @@ export default {
       submitBtn.disabled = !canSubmit;
 
       if (self) {
-        const rem = typeof self.attempts_remaining === "number" ? self.attempts_remaining : (view.max_attempts || 3);
+        const rem = typeof self.attempts_remaining === "number" ? self.attempts_remaining : (view.max_attempts || 8);
         if (self.locked && view.phase === "active") {
-          attemptsEl.textContent = self.submitted_text ? `Locked: ${self.submitted_text}` : "Locked in";
+          attemptsEl.textContent = self.submitted_text
+            ? `Locked: ${self.submitted_text}`
+            : rem === 0
+              ? "Out of attempts"
+              : "Locked in";
         } else {
           attemptsEl.textContent = `Attempts left: ${rem}`;
         }
@@ -159,7 +171,7 @@ export default {
         attemptsEl.textContent = "Spectating";
       }
 
-      const showNext = view.phase === "reveal" && !view.finished && view.mode === "solo";
+      const showNext = view.phase === "reveal" && !view.finished && (view.mode === "solo" || view.mode === "daily");
       nextRoundBtn.hidden = !showNext;
 
       clearNode(sonarList);
@@ -190,7 +202,8 @@ export default {
           const label = p.collision ? `${tier} (Collision)` : tier;
           right.appendChild(makeEl("span", tierCls, label));
           if (typeof p.depth_m === "number" && p.depth_m > 0) {
-            right.appendChild(makeEl("span", "badge tabular-nums", `+${p.depth_m}m`));
+            const pts = typeof p.points === "number" && p.points > 0 ? ` (+${p.points} pts)` : "";
+            right.appendChild(makeEl("span", "badge tabular-nums", `+${p.depth_m}m${pts}`));
           }
         }
         right.appendChild(makeEl("span", "krillion-depth", `${p.total_depth_m || 0}m`));
@@ -218,8 +231,13 @@ export default {
         if (view.current_round !== prevRound || (prevPhase !== "active" && view.phase === "active")) {
           input.value = "";
           setFeedback("");
+        } else if (prevPhase !== "reveal" && view.phase === "reveal") {
+          input.value = "";
         }
         render();
+        if (prevPhase !== "active" && view.phase === "active" && !input.disabled) {
+          input.focus();
+        }
       },
       event(evt) {
         if (!evt || !evt.type) return;
@@ -235,7 +253,10 @@ export default {
         } else if (evt.type === "rate_limited") {
           setFeedback("Too fast. Wait a moment.", "error");
         } else if (evt.type === "round_reveal") {
-          if (ctx.audioCue) ctx.audioCue("correct");
+          if (ctx.audioCue && view && Array.isArray(view.players)) {
+            const self = view.players.find((p) => p.user_id === currentUserId);
+            ctx.audioCue(self && self.depth_m > 0 ? "correct" : "error");
+          }
         } else if (evt.type === "round_advance") {
           input.value = "";
           setFeedback("");

@@ -60,8 +60,12 @@ export function renderStats(containerEl, { router, games = [] }) {
                   el("dd", { class: "stat-metric__value tabular-nums" }, String(row.best_score ?? 0)),
                 ),
                 el("div", null,
+                  el("dt", { class: "stat-metric__label" }, "Win Streak"),
+                  el("dd", { class: "stat-metric__value tabular-nums" }, `${row.current_streak ?? 0} (best ${row.best_streak ?? 0})`),
+                ),
+                el("div", null,
                   el("dt", { class: "stat-metric__label" }, "Daily Streak"),
-                  el("dd", { class: "stat-metric__value tabular-nums" }, String(row.daily_streak ?? 0)),
+                  el("dd", { class: "stat-metric__value tabular-nums" }, `${row.daily_streak ?? 0} (best ${row.best_daily_streak ?? 0})`),
                 ),
               ),
               row.daily_status
@@ -108,7 +112,6 @@ export function renderStats(containerEl, { router, games = [] }) {
 
       content.className = "";
       content.appendChild(statsGrid);
-      content.appendChild(el("div", { class: "form-field" }));
       content.appendChild(recentCard);
     })
     .catch((err) => {

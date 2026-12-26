@@ -38,10 +38,12 @@ export default {
 
     let view = null;
     let draft = "";
-    let statusMsg = "Guess the 5-letter word.";
+    let submitting = false;
     let statusTone = "";
     let shakeRow = -1;
+    let shakeTimerId = null;
     let timerId = null;
+    const currentUserId = (ctx.currentUser && ctx.currentUser.id) || "";
 
     const root = makeEl("div", "wordle-root");
 
@@ -55,7 +57,7 @@ export default {
     header.appendChild(titleGroup);
     header.appendChild(timerEl);
 
-    const statusEl = makeEl("div", "wordle-status", statusMsg);
+    const statusEl = makeEl("div", "wordle-status", "Guess the 5-letter word.");
     statusEl.setAttribute("role", "status");
     statusEl.setAttribute("aria-live", "polite");
 
@@ -120,7 +122,6 @@ export default {
     }
 
     function setStatus(msg, tone = "") {
-      statusMsg = msg;
       statusTone = tone;
       statusEl.textContent = msg;
       statusEl.className = tone ? `wordle-status wordle-status--${tone}` : "wordle-status";
@@ -129,7 +130,11 @@ export default {
     function triggerShake(rowIdx) {
       shakeRow = rowIdx;
       renderBoard();
-      window.setTimeout(() => {
+      if (shakeTimerId != null) {
+        window.clearTimeout(shakeTimerId);
+      }
+      shakeTimerId = window.setTimeout(() => {
+        shakeTimerId = null;
         if (shakeRow === rowIdx) {
           shakeRow = -1;
           if (rowEls[rowIdx]) {
@@ -143,6 +148,7 @@ export default {
       if (!isInputAllowed()) return;
       const key = String(rawKey || "").toLowerCase();
       if (key === "enter") {
+        if (submitting) return;
         if (draft.length !== 5) {
           setStatus("Enter a 5-letter word.", "error");
           const currentRow = view.self.guesses.length;
@@ -150,6 +156,7 @@ export default {
           if (ctx.audioCue) ctx.audioCue("error");
           return;
         }
+        submitting = true;
         ctx.sendAction("guess", { word: draft });
         return;
       }
@@ -283,18 +290,21 @@ export default {
       }
     }
 
-    function updateStatusFromView() {
+    function updateStatusFromView(countIncreased = false) {
       if (!view) return;
       if (view.self && view.self.solved) {
         setStatus(`Solved in ${view.self.guesses_used}!`, "win");
       } else if (view.self && view.self.failed) {
         const ans = view.target_word ? ` Word: ${view.target_word.toUpperCase()}.` : "";
-        setStatus(`Out of guesses.${ans}`, "error");
+        const used = view.self.guesses_used || (Array.isArray(view.self.guesses) ? view.self.guesses.length : 0);
+        const maxG = view.max_guesses || 6;
+        const prefix = used < maxG ? "Time ran out." : "Out of guesses.";
+        setStatus(`${prefix}${ans}`, "error");
       } else if (view.finished && view.target_word) {
         setStatus(`Match over. Word: ${view.target_word.toUpperCase()}.`, "");
       } else if (!view.self) {
         setStatus("Spectating match.", "");
-      } else if (statusTone === "error") {
+      } else if (countIncreased && statusTone === "error") {
         setStatus("Guess the 5-letter word.", "");
       }
     }
@@ -306,17 +316,20 @@ export default {
         const prevCount = view && view.self && Array.isArray(view.self.guesses) ? view.self.guesses.length : 0;
         view = nextView;
         const nextCount = view && view.self && Array.isArray(view.self.guesses) ? view.self.guesses.length : 0;
-        if (nextCount > prevCount) {
+        const countIncreased = nextCount > prevCount;
+        if (countIncreased) {
           draft = "";
+          submitting = false;
         }
         renderBoard();
         renderOpponents();
         renderTimer();
-        updateStatusFromView();
+        updateStatusFromView(countIncreased);
       },
       event(evt) {
         if (!evt || !evt.type) return;
         if (evt.type === "invalid_word") {
+          submitting = false;
           const reason = evt.payload && evt.payload.reason;
           const msg = reason === "not_in_dictionary"
             ? "Not in word list."
@@ -328,8 +341,11 @@ export default {
           if (currentRow < 6) triggerShake(currentRow);
           if (ctx.audioCue) ctx.audioCue("error");
         } else if (evt.type === "guess_result") {
-          if (evt.payload && evt.payload.solved && ctx.audioCue) {
-            ctx.audioCue("correct");
+          if (evt.payload && evt.payload.user_id === currentUserId) {
+            submitting = false;
+            if (evt.payload.solved && ctx.audioCue) {
+              ctx.audioCue("correct");
+            }
           }
         }
       },
@@ -338,6 +354,10 @@ export default {
         if (timerId != null) {
           window.clearInterval(timerId);
           timerId = null;
+        }
+        if (shakeTimerId != null) {
+          window.clearTimeout(shakeTimerId);
+          shakeTimerId = null;
         }
       },
     };

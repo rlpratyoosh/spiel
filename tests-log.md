@@ -28,3 +28,25 @@
   - Integration and e2e tests fail explicitly (not skip) when db.Open, redisstore.Open, or redisstore.Ping return ErrNotImplemented, or when the compiled CLI binary emits the m0 stub message 'spiel CLI not yet implemented'; they only skip on real service unavailability when SPIEL_TEST_REQUIRE_SERVICES is not set to 1.
   - Only new non-empty files under tests/ were created; zero existing tests or files outside tests/ were modified, and no long dashes (U+2014 or U+2013) were used.
   - Verified compilation via go test -race -tags="integration e2e" -c -o /dev/null ./tests/unit/auth/... ./tests/integration/auth/... ./tests/e2e/cli/... (exit 0) and confirmed red failures via go test -race -tags="integration e2e" ./tests/unit/auth/... ./tests/integration/auth/... ./tests/e2e/cli/... (exit 1, FAIL in all three packages).
+
+## m3: Static datasets, loaders, and startup validation
+
+- **Role:** test
+- **Summary:** Added upfront m3 dataset unit tests and deterministic valid/invalid fixtures under tests/ covering embedded data/ bundle loading, tests/testdata/ fixtures, invalid fixture rejection, SPIEL_DATA_DIR fail-fast behavior without fallback, and Higher/Lower non-finite/duplicate/empty-label validation. Verified tests compile cleanly with go test -race -c and fail red on all cases against the current m0 stubs.
+- **Key Files:**
+  - `tests/unit/dataset/loader_test.go`: Black-box unit tests (package dataset_test) verifying dataset.LoadAll on data/, tests/testdata/, tests/testdata/invalid/, SPIEL_DATA_DIR overrides, and Higher/Lower validation edge cases while rejecting ErrNotImplemented as a red failure.
+  - `tests/testdata/wordle/answers.txt`: Deterministic valid fixture containing 365 sorted unique lowercase 5-letter ASCII Wordle answer words.
+  - `tests/testdata/wordle/guesses.txt`: Deterministic valid fixture containing 10 additional lowercase 5-letter ASCII Wordle guess words.
+  - `tests/testdata/krillion/pack.json`: Deterministic valid Krillion pack fixture with 7 prompts covering all 6 tiers and zero normalized collisions.
+  - `tests/testdata/wordbomb/words.txt`: Deterministic valid Word Bomb dictionary fixture containing 10,000 sorted unique lowercase ASCII alphabetic words.
+  - `tests/testdata/higherlower/deck.json`: Deterministic valid Higher/Lower deck fixture with 20 items, unique IDs, clear metric_label/unit/source, and finite numeric values.
+  - `tests/testdata/invalid/krillion_dup_norm.json`: Invalid Krillion pack fixture where two distinct canonical_id entries normalize to the same string (article stripping collision).
+  - `tests/testdata/invalid/krillion_bad_tier.json`: Invalid Krillion pack fixture containing an unrecognized tier enum value.
+  - `tests/testdata/invalid/higherlower_few_items.json`: Invalid Higher/Lower deck fixture with only 5 items (below the 20-item minimum).
+  - `tests/testdata/invalid/wordle_short.txt`: Invalid Wordle answer list fixture with only 5 words (below the 365-word minimum).
+- **Contracts & Decisions:**
+  - Because data/ and tests/testutil/fixtures.go do not exist yet on m0 stubs, tests/unit/dataset/loader_test.go avoids importing spiel/data or spiel/tests/testutil and instead reads data/ and tests/testdata/ via os.DirFS so the test package compiles cleanly against m0 stubs.
+  - Negative validation tests (TestLoadAll_InvalidFixtures, TestLoadAll_DataDirNoFallback, TestLoadAll_HigherLowerNonFinite) assert errors.Is(err, dataset.ErrNotImplemented) is false so they fail red on the current m0 stub rather than passing falsely.
+  - All generated valid fixtures under tests/testdata/ meet every minimum validation constraint defined in spec.md Section 8.5 so they remain usable unchanged across m3 and later milestones.
+  - Only new non-empty files under tests/ were created; no existing tests or files outside tests/ were modified, no git commit/checkout/reset/branch commands were run, and no long dashes (U+2014 or U+2013) were used.
+  - Verified compilation via go test -race -c -o /dev/null ./tests/unit/dataset/... (exit 0) and confirmed red failure via go test -race -v ./tests/unit/dataset/... (exit 1, all 5 top-level test functions failing cleanly on missing data/ or ErrNotImplemented).

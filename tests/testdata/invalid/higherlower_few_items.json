@@ -1,0 +1,14 @@
+{
+  "deck_id": "few_items_deck",
+  "title": "Too Few Items",
+  "metric_label": "Score",
+  "unit": "pts",
+  "source": "Synthetic invalid fixture",
+  "items": [
+    { "id": "f01", "name": "One", "subtitle": "S", "value": 1 },
+    { "id": "f02", "name": "Two", "subtitle": "S", "value": 2 },
+    { "id": "f03", "name": "Three", "subtitle": "S", "value": 3 },
+    { "id": "f04", "name": "Four", "subtitle": "S", "value": 4 },
+    { "id": "f05", "name": "Five", "subtitle": "S", "value": 5 }
+  ]
+}

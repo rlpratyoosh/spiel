@@ -1,0 +1,21 @@
+{
+  "pack_id": "invalid_dup_norm",
+  "title": "Duplicate Normalized Fixture",
+  "prompts": [
+    {
+      "id": "d01",
+      "text": "Name a harbor city",
+      "category": "geography",
+      "entries": [
+        { "canonical_id": "dup_a", "canonical": "The Harbor", "aliases": [], "tier": "plankton" },
+        { "canonical_id": "dup_b", "canonical": "harbor", "aliases": [], "tier": "rare" }
+      ]
+    },
+    { "id": "d02", "text": "Prompt 2", "category": "misc", "entries": [{ "canonical_id": "e02", "canonical": "Alpha", "aliases": [], "tier": "plankton" }] },
+    { "id": "d03", "text": "Prompt 3", "category": "misc", "entries": [{ "canonical_id": "e03", "canonical": "Beta", "aliases": [], "tier": "plankton" }] },
+    { "id": "d04", "text": "Prompt 4", "category": "misc", "entries": [{ "canonical_id": "e04", "canonical": "Gamma", "aliases": [], "tier": "plankton" }] },
+    { "id": "d05", "text": "Prompt 5", "category": "misc", "entries": [{ "canonical_id": "e05", "canonical": "Delta", "aliases": [], "tier": "plankton" }] },
+    { "id": "d06", "text": "Prompt 6", "category": "misc", "entries": [{ "canonical_id": "e06", "canonical": "Epsilon", "aliases": [], "tier": "plankton" }] },
+    { "id": "d07", "text": "Prompt 7", "category": "misc", "entries": [{ "canonical_id": "e07", "canonical": "Zeta", "aliases": [], "tier": "plankton" }] }
+  ]
+}

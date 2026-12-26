@@ -1,0 +1,29 @@
+{
+  "deck_id": "test_peaks",
+  "title": "Test Mountain Peaks",
+  "metric_label": "Elevation",
+  "unit": "m",
+  "source": "Synthetic test fixture",
+  "items": [
+    { "id": "pk01", "name": "Peak One", "subtitle": "Range A", "value": 1100 },
+    { "id": "pk02", "name": "Peak Two", "subtitle": "Range A", "value": 1200 },
+    { "id": "pk03", "name": "Peak Three", "subtitle": "Range A", "value": 1300 },
+    { "id": "pk04", "name": "Peak Four", "subtitle": "Range A", "value": 1400 },
+    { "id": "pk05", "name": "Peak Five", "subtitle": "Range A", "value": 1500 },
+    { "id": "pk06", "name": "Peak Six", "subtitle": "Range B", "value": 1600 },
+    { "id": "pk07", "name": "Peak Seven", "subtitle": "Range B", "value": 1700 },
+    { "id": "pk08", "name": "Peak Eight", "subtitle": "Range B", "value": 1800 },
+    { "id": "pk09", "name": "Peak Nine", "subtitle": "Range B", "value": 1900 },
+    { "id": "pk10", "name": "Peak Ten", "subtitle": "Range B", "value": 2000 },
+    { "id": "pk11", "name": "Peak Eleven", "subtitle": "Range C", "value": 2100 },
+    { "id": "pk12", "name": "Peak Twelve", "subtitle": "Range C", "value": 2200 },
+    { "id": "pk13", "name": "Peak Thirteen", "subtitle": "Range C", "value": 2300 },
+    { "id": "pk14", "name": "Peak Fourteen", "subtitle": "Range C", "value": 2400 },
+    { "id": "pk15", "name": "Peak Fifteen", "subtitle": "Range C", "value": 2500 },
+    { "id": "pk16", "name": "Peak Sixteen", "subtitle": "Range D", "value": 2600 },
+    { "id": "pk17", "name": "Peak Seventeen", "subtitle": "Range D", "value": 2700 },
+    { "id": "pk18", "name": "Peak Eighteen", "subtitle": "Range D", "value": 2800 },
+    { "id": "pk19", "name": "Peak Nineteen", "subtitle": "Range D", "value": 2900 },
+    { "id": "pk20", "name": "Peak Twenty", "subtitle": "Range D", "value": 3000 }
+  ]
+}

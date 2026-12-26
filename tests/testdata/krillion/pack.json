@@ -1,0 +1,79 @@
+{
+  "pack_id": "test_pack",
+  "title": "Test Krillion Pack",
+  "prompts": [
+    {
+      "id": "p01",
+      "text": "Name a coastal city",
+      "category": "geography",
+      "entries": [
+        { "canonical_id": "c01_a", "canonical": "Miami", "aliases": ["The Magic City"], "tier": "plankton" },
+        { "canonical_id": "c01_b", "canonical": "Lisbon", "aliases": ["Lisboa"], "tier": "too_clever" },
+        { "canonical_id": "c01_c", "canonical": "Busan", "aliases": [], "tier": "schooler" },
+        { "canonical_id": "c01_d", "canonical": "Kochi", "aliases": ["Cochin"], "tier": "rare" },
+        { "canonical_id": "c01_e", "canonical": "Valparaiso", "aliases": [], "tier": "deep_cut" },
+        { "canonical_id": "c01_f", "canonical": "Tromso", "aliases": ["Tromsø"], "tier": "krillion" }
+      ]
+    },
+    {
+      "id": "p02",
+      "text": "Name a musical instrument",
+      "category": "music",
+      "entries": [
+        { "canonical_id": "c02_a", "canonical": "Piano", "aliases": ["Grand Piano"], "tier": "plankton" },
+        { "canonical_id": "c02_b", "canonical": "Oboe", "aliases": [], "tier": "schooler" },
+        { "canonical_id": "c02_c", "canonical": "Theremin", "aliases": [], "tier": "deep_cut" }
+      ]
+    },
+    {
+      "id": "p03",
+      "text": "Name a root vegetable",
+      "category": "food",
+      "entries": [
+        { "canonical_id": "c03_a", "canonical": "Carrot", "aliases": [], "tier": "plankton" },
+        { "canonical_id": "c03_b", "canonical": "Parsnip", "aliases": [], "tier": "rare" },
+        { "canonical_id": "c03_c", "canonical": "Salsify", "aliases": [], "tier": "krillion" }
+      ]
+    },
+    {
+      "id": "p04",
+      "text": "Name a planet or dwarf planet",
+      "category": "space",
+      "entries": [
+        { "canonical_id": "c04_a", "canonical": "Mars", "aliases": [], "tier": "plankton" },
+        { "canonical_id": "c04_b", "canonical": "Ceres", "aliases": [], "tier": "rare" },
+        { "canonical_id": "c04_c", "canonical": "Haumea", "aliases": [], "tier": "deep_cut" }
+      ]
+    },
+    {
+      "id": "p05",
+      "text": "Name a board game",
+      "category": "games",
+      "entries": [
+        { "canonical_id": "c05_a", "canonical": "Chess", "aliases": [], "tier": "plankton" },
+        { "canonical_id": "c05_b", "canonical": "Catan", "aliases": ["Settlers of Catan"], "tier": "too_clever" },
+        { "canonical_id": "c05_c", "canonical": "Tak", "aliases": [], "tier": "krillion" }
+      ]
+    },
+    {
+      "id": "p06",
+      "text": "Name a chemical element",
+      "category": "science",
+      "entries": [
+        { "canonical_id": "c06_a", "canonical": "Gold", "aliases": [], "tier": "plankton" },
+        { "canonical_id": "c06_b", "canonical": "Bismuth", "aliases": [], "tier": "rare" },
+        { "canonical_id": "c06_c", "canonical": "Astatine", "aliases": [], "tier": "deep_cut" }
+      ]
+    },
+    {
+      "id": "p07",
+      "text": "Name a freshwater fish",
+      "category": "nature",
+      "entries": [
+        { "canonical_id": "c07_a", "canonical": "Trout", "aliases": [], "tier": "plankton" },
+        { "canonical_id": "c07_b", "canonical": "Perch", "aliases": [], "tier": "schooler" },
+        { "canonical_id": "c07_c", "canonical": "Paddlefish", "aliases": [], "tier": "krillion" }
+      ]
+    }
+  ]
+}

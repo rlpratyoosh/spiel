@@ -1,0 +1,20 @@
+{
+  "pack_id": "invalid_bad_tier",
+  "title": "Bad Tier Fixture",
+  "prompts": [
+    {
+      "id": "b01",
+      "text": "Name something",
+      "category": "misc",
+      "entries": [
+        { "canonical_id": "bad_1", "canonical": "Mystery", "aliases": [], "tier": "mythic" }
+      ]
+    },
+    { "id": "b02", "text": "Prompt 2", "category": "misc", "entries": [{ "canonical_id": "e02", "canonical": "Alpha", "aliases": [], "tier": "plankton" }] },
+    { "id": "b03", "text": "Prompt 3", "category": "misc", "entries": [{ "canonical_id": "e03", "canonical": "Beta", "aliases": [], "tier": "plankton" }] },
+    { "id": "b04", "text": "Prompt 4", "category": "misc", "entries": [{ "canonical_id": "e04", "canonical": "Gamma", "aliases": [], "tier": "plankton" }] },
+    { "id": "b05", "text": "Prompt 5", "category": "misc", "entries": [{ "canonical_id": "e05", "canonical": "Delta", "aliases": [], "tier": "plankton" }] },
+    { "id": "b06", "text": "Prompt 6", "category": "misc", "entries": [{ "canonical_id": "e06", "canonical": "Epsilon", "aliases": [], "tier": "plankton" }] },
+    { "id": "b07", "text": "Prompt 7", "category": "misc", "entries": [{ "canonical_id": "e07", "canonical": "Zeta", "aliases": [], "tier": "plankton" }] }
+  ]
+}

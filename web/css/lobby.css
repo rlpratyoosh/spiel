@@ -439,3 +439,9 @@
     display: inline-flex;
   }
 }
+
+@media (max-width: 520px) {
+  .game-stage {
+    padding: 14px 10px;
+  }
+}

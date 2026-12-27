@@ -40,6 +40,8 @@ func contentTypeForPath(filename string, data []byte) string {
 		return "text/html; charset=utf-8"
 	case ".svg":
 		return "image/svg+xml"
+	case ".png":
+		return "image/png"
 	case ".json":
 		return "application/json; charset=utf-8"
 	}
@@ -181,5 +183,6 @@ func (s *Server) serveIndexHTML(w http.ResponseWriter, r *http.Request) {
 		writeAppError(w, apperr.New(apperr.CodeNotFound, "not found"))
 		return
 	}
-	serveEmbeddedBytes(w, r, "text/html; charset=utf-8", data)
+	rendered := s.injectPageMeta(data, r)
+	serveEmbeddedBytes(w, r, "text/html; charset=utf-8", rendered)
 }

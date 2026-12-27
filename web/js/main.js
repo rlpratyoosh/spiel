@@ -3,6 +3,7 @@ import { isMuted, playCue, setMuted } from "./audio.js";
 import { avatarBadge, clear, el } from "./dom.js";
 import { iconBrandMark, iconVolumeOff, iconVolumeOn } from "./icons.js";
 import { Router } from "./router.js";
+import { applyRouteMeta } from "./meta.js";
 import { getState, setState } from "./store.js";
 import { renderHub } from "./components/hub.js";
 import { renderLeaderboard } from "./components/leaderboard.js";
@@ -149,6 +150,7 @@ async function renderRoute(route) {
 
   if (route.name === "login") {
     document.documentElement.removeAttribute("data-game");
+    applyRouteMeta(route, getState().games);
     activeCleanup = renderLogin(appRoot, {
       onSuccess: async (loggedInUser) => {
         setState({ user: loggedInUser });
@@ -181,6 +183,8 @@ async function renderRoute(route) {
   if (route.name === "login" || route.name === "hub" || route.name === "stats") {
     document.documentElement.removeAttribute("data-game");
   }
+
+  applyRouteMeta(route, getState().games);
 
   if (route.name === "hub") {
     activeCleanup = renderHub(mainEl, ctx);

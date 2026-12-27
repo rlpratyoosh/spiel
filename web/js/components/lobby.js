@@ -1,5 +1,6 @@
 import { avatarBadge, clear, el, setText } from "../dom.js";
 import { mountGame } from "../game_host.js";
+import { applySessionMeta } from "../meta.js";
 import { SpielSocket } from "../ws.js";
 import { renderConfigForm } from "./config_form.js";
 import { createScoreboard } from "./scoreboard.js";
@@ -105,6 +106,15 @@ export function renderLobby(containerEl, { router, user, games = [], roomCode, s
           lastMatchFinished = null;
         }
         prevStatus = nextStatus;
+        applySessionMeta({
+          isSolo,
+          roomCode,
+          gameSlug: nextSnap.selected_game,
+          games,
+          playerCount: Array.isArray(nextSnap.players) ? nextSnap.players.length : 0,
+          maxOccupancy: nextSnap.max_occupancy || 16,
+          status: nextStatus,
+        });
         scoreboard.update(nextSnap.players || [], nextSnap.session_scores || {});
         renderBody();
       },

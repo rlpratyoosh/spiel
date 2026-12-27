@@ -98,7 +98,59 @@ export default {
       kbEl.appendChild(kbRow);
     }
 
+    const mobileForm = makeEl("form", "wordle-mobile-form");
+    mobileForm.setAttribute("novalidate", "");
+    const mobileInput = makeEl("input", "wordle-mobile-input");
+    mobileInput.type = "text";
+    mobileInput.maxLength = 5;
+    mobileInput.placeholder = "Type 5 letters";
+    mobileInput.autocomplete = "off";
+    mobileInput.spellcheck = false;
+    mobileInput.setAttribute("autocapitalize", "characters");
+    mobileInput.setAttribute("autocorrect", "off");
+    mobileInput.setAttribute("enterkeyhint", "send");
+    mobileInput.setAttribute("inputmode", "text");
+    mobileInput.setAttribute("aria-label", "Guess a 5-letter word");
+    const mobileSubmit = makeEl("button", "wordle-mobile-submit", "Guess");
+    mobileSubmit.type = "submit";
+    mobileForm.appendChild(mobileInput);
+    mobileForm.appendChild(mobileSubmit);
+
+    mobileInput.addEventListener("input", () => {
+      if (!isInputAllowed()) {
+        mobileInput.value = "";
+        return;
+      }
+      const cleaned = mobileInput.value.replace(/[^a-zA-Z]/g, "").slice(0, 5);
+      const upper = cleaned.toUpperCase();
+      if (mobileInput.value !== upper) {
+        mobileInput.value = upper;
+      }
+      const nextDraft = cleaned.toLowerCase();
+      if (nextDraft !== draft) {
+        draft = nextDraft;
+        if (ctx.audioCue && nextDraft.length > 0) ctx.audioCue("click");
+        renderBoard();
+      }
+    });
+
+    mobileForm.addEventListener("submit", (evt) => {
+      evt.preventDefault();
+      handleKey("enter");
+      if (isInputAllowed()) {
+        mobileInput.focus();
+      }
+    });
+
+    boardEl.addEventListener("click", () => {
+      if (!isInputAllowed()) return;
+      if (window.matchMedia && window.matchMedia("(max-width: 780px)").matches) {
+        mobileInput.focus();
+      }
+    });
+
     playCol.appendChild(boardEl);
+    playCol.appendChild(mobileForm);
     playCol.appendChild(kbEl);
 
     const oppPanel = makeEl("aside", "wordle-opponents");
@@ -247,6 +299,13 @@ export default {
         btn.className = cls;
         btn.disabled = disabled;
       }
+
+      const upperDraft = draft.toUpperCase();
+      if (mobileInput.value !== upperDraft) {
+        mobileInput.value = upperDraft;
+      }
+      mobileInput.disabled = disabled;
+      mobileSubmit.disabled = disabled;
     }
 
     function renderOpponents() {

@@ -69,8 +69,8 @@ export function renderLobby(containerEl, { router, user, games = [], roomCode, s
   );
 
   const bodyEl = el("div");
-  containerEl.appendChild(headerEl);
-  containerEl.appendChild(bodyEl);
+  const shellEl = el("div", { class: "room-shell" }, headerEl, bodyEl);
+  containerEl.appendChild(shellEl);
 
   const socket = new SpielSocket(
     isSolo ? { solo: sessionId } : { room: roomCode },
@@ -85,6 +85,11 @@ export function renderLobby(containerEl, { router, user, games = [], roomCode, s
       onSnapshot(nextSnap) {
         const nextStatus = nextSnap.status;
         snapshot = nextSnap;
+        if (nextSnap.selected_game) {
+          document.documentElement.setAttribute("data-game", nextSnap.selected_game);
+        } else {
+          document.documentElement.removeAttribute("data-game");
+        }
         if (nextSnap.game_config && typeof nextSnap.game_config === "object") {
           draftConfig = { ...nextSnap.game_config };
         }
@@ -497,6 +502,7 @@ export function renderLobby(containerEl, { router, user, games = [], roomCode, s
     scoreboard.destroy();
     unmountActiveGame();
     socket.close();
+    document.documentElement.removeAttribute("data-game");
     clear(containerEl);
   };
 }

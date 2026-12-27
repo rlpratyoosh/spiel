@@ -1,18 +1,85 @@
 import * as api from "../api.js";
+import { createGameArtwork } from "../artwork.js";
 import { clear, el, setText } from "../dom.js";
+import { iconChevronRight, iconKeypad, iconUserPlus, iconUsers } from "../icons.js";
+
+const PLACEHOLDER_CHARS = ["A", "B", "C", "D"];
+
+function buildCodeEntry() {
+  const slots = PLACEHOLDER_CHARS.map((ch) =>
+    el("span", { class: "code-entry__slot", "aria-hidden": "true" }, ch),
+  );
+
+  const codeInput = el("input", {
+    class: "code-entry__input",
+    type: "text",
+    name: "roomCode",
+    maxlength: "4",
+    autocomplete: "off",
+    autocapitalize: "characters",
+    spellcheck: "false",
+    inputmode: "text",
+    "aria-label": "Room code",
+    placeholder: "ABCD",
+  });
+
+  const wrapper = el("div", { class: "code-entry" }, ...slots, codeInput);
+
+  let prevCode = "";
+  const sync = () => {
+    const cleaned = codeInput.value
+      .toUpperCase()
+      .replace(/[^A-Z0-9]/g, "")
+      .slice(0, 4);
+    if (codeInput.value !== cleaned) {
+      codeInput.value = cleaned;
+    }
+    const activeIdx = Math.min(cleaned.length, 3);
+    for (let i = 0; i < 4; i += 1) {
+      const char = cleaned[i];
+      const prevChar = prevCode[i];
+      slots[i].textContent = char || PLACEHOLDER_CHARS[i];
+      slots[i].classList.toggle("code-entry__slot--filled", Boolean(char));
+      slots[i].classList.toggle("code-entry__slot--active", i === activeIdx);
+      if (char && char !== prevChar) {
+        slots[i].classList.remove("code-entry__slot--pop");
+        void slots[i].offsetWidth;
+        slots[i].classList.add("code-entry__slot--pop");
+      }
+    }
+    prevCode = cleaned;
+  };
+
+  codeInput.addEventListener("input", sync);
+  codeInput.addEventListener("focus", () => {
+    wrapper.classList.add("code-entry--focused");
+    sync();
+  });
+  codeInput.addEventListener("blur", () => {
+    wrapper.classList.remove("code-entry--focused");
+    sync();
+  });
+  wrapper.addEventListener("click", () => {
+    codeInput.focus();
+  });
+
+  sync();
+  return { wrapper, codeInput };
+}
 
 export function renderHub(containerEl, { router, user, games = [], notify, audioCue }) {
   clear(containerEl);
 
-  const displayName = user?.display_name || user?.username || "player";
+  const displayName = (user?.display_name || user?.username || "player").toUpperCase();
 
+  const createLabel = el("span", null, "Create room");
   const createBtn = el("button", {
-    class: "btn btn--primary",
+    class: "btn btn--shimmer btn--block hub-create-btn",
     type: "button",
     onClick: async () => {
       if (audioCue) audioCue("click");
       createBtn.disabled = true;
-      setText(createBtn, "Creating...");
+      setText(createLabel, "Creating...");
       try {
         const res = await api.createRoom();
         if (res?.code) {
@@ -22,22 +89,15 @@ export function renderHub(containerEl, { router, user, games = [], notify, audio
         if (notify) notify(err?.message || "Failed to create room", "error");
       } finally {
         createBtn.disabled = false;
-        setText(createBtn, "Create room");
+        setText(createLabel, "Create room");
       }
     },
-  }, "Create room");
+  }, iconUserPlus(18), createLabel);
 
-  const codeInput = el("input", {
-    class: "input input--code",
-    type: "text",
-    name: "roomCode",
-    maxlength: "4",
-    placeholder: "ABCD",
-    "aria-label": "Room code",
-  });
+  const { wrapper: codeEntryEl, codeInput } = buildCodeEntry();
 
   const joinBtn = el("button", {
-    class: "btn",
+    class: "btn btn--shimmer hub-join-btn",
     type: "submit",
   }, "Join");
 
@@ -46,7 +106,11 @@ export function renderHub(containerEl, { router, user, games = [], notify, audio
     onSubmit: async (event) => {
       event.preventDefault();
       const code = codeInput.value.trim().toUpperCase();
-      if (!code) return;
+      if (!code) {
+        codeInput.focus();
+        return;
+      }
+      if (audioCue) audioCue("click");
       joinBtn.disabled = true;
       try {
         await api.getRoomPreview(code);
@@ -57,24 +121,31 @@ export function renderHub(containerEl, { router, user, games = [], notify, audio
         joinBtn.disabled = false;
       }
     },
-  }, codeInput, joinBtn);
+  }, codeEntryEl, joinBtn);
 
   const hero = el("section", { class: "hub-hero" },
-    el("div", null,
-      el("h1", { class: "hub-hero__title" }, `Ready to play, ${displayName}?`),
-      el("p", { class: "hub-hero__subtitle" }, "Host a private room with friends or launch a solo or daily run."),
+    el("h1", { class: "hub-hero__title" },
+      "Ready to play, ",
+      el("span", { class: "hub-hero__name" }, `${displayName}?`),
     ),
+    el("p", { class: "hub-hero__subtitle" }, "Host a private room with friends or launch a solo or daily run."),
   );
 
-  const actions = el("section", { class: "hub-actions" },
-    el("div", { class: "card hub-action-card" },
-      el("h2", { class: "hub-action-card__title" }, "Multiplayer room"),
-      el("p", { class: "muted" }, "Spin up a 4-character room code and play any game together."),
+  const actions = el("section", { class: "hub-actions", "aria-label": "Multiplayer room actions" },
+    el("div", { class: "cyber-panel cyber-panel--cyan" },
+      el("div", { class: "cyber-panel__head" },
+        iconUsers(20, "ui-icon cyber-panel__icon"),
+        el("h2", { class: "cyber-panel__title" }, "Multiplayer room"),
+      ),
+      el("p", { class: "cyber-panel__desc" }, "Spin up a 4-character room code and play any game together."),
       createBtn,
     ),
-    el("div", { class: "card hub-action-card" },
-      el("h2", { class: "hub-action-card__title" }, "Join with code"),
-      el("p", { class: "muted" }, "Enter a friend's room code to hop straight into the lobby."),
+    el("div", { class: "cyber-panel cyber-panel--indigo" },
+      el("div", { class: "cyber-panel__head" },
+        iconKeypad(19, "ui-icon cyber-panel__icon"),
+        el("h2", { class: "cyber-panel__title" }, "Join with code"),
+      ),
+      el("p", { class: "cyber-panel__desc" }, "Enter a friend's room code to hop straight into the lobby."),
       joinForm,
     ),
   );
@@ -90,7 +161,7 @@ export function renderHub(containerEl, { router, user, games = [], notify, audio
 
       const soloBtn = meta.supports_solo
         ? el("button", {
-            class: "btn btn--primary btn--sm",
+            class: "btn btn--shimmer game-btn-solo",
             type: "button",
             onClick: async () => {
               if (audioCue) audioCue("click");
@@ -111,7 +182,7 @@ export function renderHub(containerEl, { router, user, games = [], notify, audio
 
       const dailyBtn = meta.supports_daily
         ? el("button", {
-            class: "btn btn--sm",
+            class: "btn game-btn-daily",
             type: "button",
             onClick: async () => {
               if (audioCue) audioCue("click");
@@ -131,26 +202,26 @@ export function renderHub(containerEl, { router, user, games = [], notify, audio
         : null;
 
       const lbBtn = el("button", {
-        class: "btn btn--ghost btn--sm",
+        class: "game-btn-lb",
         type: "button",
         onClick: () => router.navigate(`/leaderboard/${encodeURIComponent(slug)}`),
-      }, "Leaderboard");
+      }, "Leaderboard", iconChevronRight(14));
 
       gamesGrid.appendChild(
         el("article", {
-          class: "card game-card",
+          class: "game-card",
           dataset: { game: slug },
         },
-          el("div", { class: "game-card__header" },
-            el("h3", { class: "game-card__title" }, meta.name || slug),
-            el("span", { class: "badge tabular-nums" }, `${meta.min_players || 1}-${meta.max_players || 16}p`),
+          el("div", { class: "game-art", "aria-hidden": "true" }, createGameArtwork(slug)),
+          el("div", { class: "game-card__body" },
+            el("div", { class: "game-card__header" },
+              el("h3", { class: "game-card__title" }, meta.name || slug),
+              el("span", { class: "game-card__players tabular-nums" }, `${meta.min_players || 1}-${meta.max_players || 16}p`),
+            ),
+            el("p", { class: "game-card__tagline" }, meta.tagline || ""),
+            el("div", { class: "game-card__actions" }, soloBtn, dailyBtn),
+            lbBtn,
           ),
-          el("p", { class: "game-card__tagline" }, meta.tagline || ""),
-          el("div", { class: "game-card__meta" },
-            meta.supports_solo ? el("span", { class: "badge badge--accent" }, "Solo") : null,
-            meta.supports_daily ? el("span", { class: "badge badge--success" }, "Daily") : null,
-          ),
-          el("div", { class: "game-card__actions" }, soloBtn, dailyBtn, lbBtn),
         ),
       );
     }

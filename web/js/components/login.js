@@ -1,5 +1,6 @@
 import * as api from "../api.js";
 import { clear, el, setText } from "../dom.js";
+import { iconBrandMark } from "../icons.js";
 
 export function renderLogin(containerEl, { onSuccess }) {
   clear(containerEl);
@@ -32,7 +33,7 @@ export function renderLogin(containerEl, { onSuccess }) {
   });
 
   const submitBtn = el("button", {
-    class: "btn btn--primary btn--block",
+    class: "btn btn--primary btn--shimmer btn--block",
     type: "submit",
   }, "Sign in");
 
@@ -82,7 +83,10 @@ export function renderLogin(containerEl, { onSuccess }) {
   const view = el("main", { class: "login-view" },
     el("section", { class: "card login-card" },
       el("div", { class: "login-card__header" },
-        el("h1", { class: "login-card__title" }, "spiel"),
+        el("div", { class: "login-card__brand" },
+          el("span", { class: "topbar__logo-wrap", "aria-hidden": "true" }, iconBrandMark(40)),
+          el("h1", { class: "login-card__title" }, "spiel"),
+        ),
         el("p", { class: "login-card__subtitle" }, "Private browser game nights and daily challenges."),
       ),
       form,

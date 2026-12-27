@@ -1,6 +1,7 @@
 import * as api from "./api.js";
 import { isMuted, playCue, setMuted } from "./audio.js";
 import { avatarBadge, clear, el } from "./dom.js";
+import { iconBrandMark, iconVolumeOff, iconVolumeOn } from "./icons.js";
 import { Router } from "./router.js";
 import { getState, setState } from "./store.js";
 import { renderHub } from "./components/hub.js";
@@ -27,25 +28,33 @@ function runCleanup() {
   }
 }
 
+function updateMuteButton(btn, muted) {
+  clear(btn);
+  btn.appendChild(muted ? iconVolumeOff(18) : iconVolumeOn(18));
+  btn.classList.toggle("topbar__icon-btn--muted", Boolean(muted));
+  btn.setAttribute("aria-label", muted ? "Unmute sound effects" : "Mute sound effects");
+  btn.setAttribute("title", muted ? "Unmute sound" : "Mute sound");
+  btn.setAttribute("aria-pressed", muted ? "true" : "false");
+}
+
 function buildTopbar(activeName) {
   const { user, games, muted } = getState();
-  const firstSlug = games[0]?.meta?.slug || "wordle";
+  const firstSlug = games[0]?.meta?.slug || "higherlower";
 
   const muteBtn = el("button", {
-    class: "btn btn--ghost btn--sm",
+    class: "topbar__icon-btn",
     type: "button",
-    "aria-label": muted ? "Unmute sound effects" : "Mute sound effects",
     onClick: () => {
       const next = setMuted(!isMuted());
       setState({ muted: next });
-      muteBtn.textContent = next ? "Muted" : "Sound";
-      muteBtn.setAttribute("aria-label", next ? "Unmute sound effects" : "Mute sound effects");
+      updateMuteButton(muteBtn, next);
       if (!next) playCue("click");
     },
-  }, muted ? "Muted" : "Sound");
+  });
+  updateMuteButton(muteBtn, muted);
 
   const logoutBtn = el("button", {
-    class: "btn btn--ghost btn--sm",
+    class: "nav-pill nav-pill--signout",
     type: "button",
     onClick: async () => {
       try {
@@ -64,33 +73,41 @@ function buildTopbar(activeName) {
       type: "button",
       onClick: () => router.navigate("/"),
     },
-      el("span", { class: "topbar__logo", "aria-hidden": "true" }, "S"),
-      el("span", null, "spiel"),
+      el("span", { class: "topbar__logo-wrap", "aria-hidden": "true" }, iconBrandMark(34)),
+      el("span", { class: "topbar__wordmark" }, "spiel"),
     ),
     el("nav", { class: "topbar__nav", "aria-label": "Main navigation" },
-      el("button", {
-        class: `btn btn--sm ${activeName === "hub" ? "btn--primary" : "btn--ghost"}`,
-        type: "button",
-        onClick: () => router.navigate("/"),
-      }, "Games"),
-      el("button", {
-        class: `btn btn--sm ${activeName === "stats" ? "btn--primary" : "btn--ghost"}`,
-        type: "button",
-        onClick: () => router.navigate("/stats"),
-      }, "Stats"),
-      el("button", {
-        class: `btn btn--sm ${activeName === "leaderboard" ? "btn--primary" : "btn--ghost"}`,
-        type: "button",
-        onClick: () => router.navigate(`/leaderboard/${encodeURIComponent(firstSlug)}`),
-      }, "Leaderboard"),
-      muteBtn,
-      user
-        ? el("span", { class: "topbar__user" },
-            avatarBadge(user.display_name || user.username, user.avatar_color, "avatar--sm"),
-            el("span", { class: "topbar__username" }, user.display_name || user.username),
-          )
-        : null,
-      logoutBtn,
+      el("div", { class: "topbar__group" },
+        el("button", {
+          class: `nav-pill${activeName === "hub" ? " nav-pill--active" : ""}`,
+          type: "button",
+          "aria-current": activeName === "hub" ? "page" : undefined,
+          onClick: () => router.navigate("/"),
+        }, "Games"),
+        el("button", {
+          class: `nav-pill${activeName === "stats" ? " nav-pill--active" : ""}`,
+          type: "button",
+          "aria-current": activeName === "stats" ? "page" : undefined,
+          onClick: () => router.navigate("/stats"),
+        }, "Stats"),
+        el("button", {
+          class: `nav-pill${activeName === "leaderboard" ? " nav-pill--active" : ""}`,
+          type: "button",
+          "aria-current": activeName === "leaderboard" ? "page" : undefined,
+          onClick: () => router.navigate(`/leaderboard/${encodeURIComponent(firstSlug)}`),
+        }, "Leaderboard"),
+      ),
+      el("span", { class: "topbar__divider", "aria-hidden": "true" }),
+      el("div", { class: "topbar__actions" },
+        muteBtn,
+        user
+          ? el("span", { class: "topbar__user" },
+              avatarBadge(user.display_name || user.username, user.avatar_color, "avatar--sm"),
+              el("span", { class: "topbar__username" }, user.display_name || user.username),
+            )
+          : null,
+        logoutBtn,
+      ),
     ),
   );
 }
@@ -131,6 +148,7 @@ async function renderRoute(route) {
   clear(appRoot);
 
   if (route.name === "login") {
+    document.documentElement.removeAttribute("data-game");
     activeCleanup = renderLogin(appRoot, {
       onSuccess: async (loggedInUser) => {
         setState({ user: loggedInUser });
@@ -159,6 +177,10 @@ async function renderRoute(route) {
     notify: showToast,
     audioCue: playCue,
   };
+
+  if (route.name === "login" || route.name === "hub" || route.name === "stats") {
+    document.documentElement.removeAttribute("data-game");
+  }
 
   if (route.name === "hub") {
     activeCleanup = renderHub(mainEl, ctx);

@@ -110,7 +110,7 @@ export function renderStats(containerEl, { router, games = [] }) {
             ),
       );
 
-      content.className = "";
+      content.className = "stats-layout";
       content.appendChild(statsGrid);
       content.appendChild(recentCard);
     })

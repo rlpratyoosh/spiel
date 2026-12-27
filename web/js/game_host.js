@@ -62,9 +62,6 @@ export async function mountGame(containerEl, slug, ctx) {
       } finally {
         containerEl.classList.remove(themeClass);
         containerEl.removeAttribute("data-game");
-        if (document.documentElement.getAttribute("data-game") === slug) {
-          document.documentElement.removeAttribute("data-game");
-        }
         clear(containerEl);
       }
     },

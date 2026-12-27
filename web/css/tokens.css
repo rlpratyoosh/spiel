@@ -1,55 +1,118 @@
 :root {
   color-scheme: dark;
 
-  --bg-canvas: #0b1120;
-  --bg-surface: #111827;
-  --bg-elevated: #1e293b;
-  --bg-hover: #273449;
-  --bg-glass: rgba(15, 23, 42, 0.86);
+  /* Deep obsidian cyber-arcade surfaces */
+  --bg-canvas: #040812;
+  --bg-canvas-elev: #070e1d;
+  --bg-surface: rgba(10, 18, 34, 0.88);
+  --bg-surface-solid: #0a1222;
+  --bg-elevated: #0f1b33;
+  --bg-hover: #172747;
+  --bg-glass: rgba(5, 11, 22, 0.82);
 
+  /* Borders */
   --border-subtle: rgba(148, 163, 184, 0.16);
-  --border-strong: rgba(148, 163, 184, 0.3);
+  --border-strong: rgba(125, 211, 252, 0.28);
+  --border-cyan: rgba(34, 211, 238, 0.58);
+  --border-indigo: rgba(129, 140, 248, 0.58);
 
+  /* Typography */
   --text-primary: #f8fafc;
   --text-secondary: #cbd5e1;
   --text-muted: #94a3b8;
-  --text-inverse: #0f172a;
+  --text-inverse: #03111c;
 
-  --accent-primary: #38bdf8;
+  /* Neon accents */
+  --accent-primary: #22d3ee;
+  --accent-primary-bright: #67e8f9;
+  --accent-primary-deep: #0284c7;
   --accent-primary-hover: #7dd3fc;
+  --accent-indigo: #6366f1;
+  --accent-indigo-bright: #818cf8;
   --accent-secondary: #a78bfa;
+  --accent-purple: #c084fc;
   --accent-success: #22c55e;
   --accent-warning: #f59e0b;
+  --accent-gold: #eab308;
   --accent-danger: #ef4444;
   --game-accent: var(--accent-primary);
+  --game-accent-bright: #67e8f9;
+  --game-accent-strong: var(--accent-primary-deep);
+  --game-accent-border: rgba(56, 189, 248, 0.42);
+  --game-accent-border-soft: rgba(56, 189, 248, 0.24);
+  --game-accent-bg: #0a1426;
+  --game-accent-bg-deep: #050b16;
+  --game-accent-glow: rgba(34, 211, 238, 0.28);
+  --game-badge-bg: rgba(34, 211, 238, 0.16);
+  --game-badge-text: #bae6fd;
+  --game-btn-top: #38bdf8;
+  --game-btn-bottom: #0284c7;
+  --game-btn-edge: rgba(186, 230, 253, 0.65);
 
-  --radius-sm: 8px;
-  --radius-md: 12px;
+  /* Whole-page reactive surface & ambient tokens (overridden per [data-game]) */
+  --game-canvas: #040812;
+  --game-surface: rgba(10, 18, 34, 0.9);
+  --game-elevated: #0f1b33;
+  --game-hover: #172747;
+  --game-glass: rgba(5, 11, 22, 0.84);
+  --game-aurora-1: rgba(34, 211, 238, 0.16);
+  --game-aurora-2: rgba(124, 58, 237, 0.12);
+  --game-aurora-3: rgba(16, 185, 129, 0.1);
+  --game-grid-dot: rgba(56, 189, 248, 0.14);
+  --game-grid-line: rgba(56, 189, 248, 0.045);
+  --game-beam-mid: rgba(103, 232, 249, 0.92);
+  --game-beam-edge: rgba(34, 211, 238, 0.18);
+  --game-wordmark-start: #e0f7ff;
+  --game-wordmark-end: #38bdf8;
+  --game-nav-active-top: rgba(14, 116, 144, 0.56);
+  --game-nav-active-bottom: rgba(8, 51, 68, 0.76);
+  --game-row-tint: rgba(56, 189, 248, 0.08);
+  --game-row-self: rgba(34, 211, 238, 0.14);
+  --game-focus-ring: rgba(34, 211, 238, 0.18);
+  --game-input-bg: rgba(5, 11, 24, 0.88);
+  --game-code-bg: rgba(4, 12, 26, 0.94);
+
+  /* Radii */
+  --radius-sm: 10px;
+  --radius-md: 14px;
   --radius-lg: 18px;
+  --radius-xl: 22px;
   --radius-pill: 999px;
 
+  /* Spacing scale */
   --space-1: 4px;
   --space-2: 8px;
   --space-3: 12px;
   --space-4: 16px;
   --space-5: 20px;
   --space-6: 24px;
+  --space-7: 28px;
   --space-8: 32px;
   --space-10: 40px;
+  --space-12: 48px;
 
-  --font-sans: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  /* Local system font stacks (strict CSP: zero external fonts) */
+  --font-sans: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-display: "Eurostile", "Bank Gothic", "Orbitron", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
 
+  /* Sizing */
   --tap-target: 44px;
-  --topbar-height: 60px;
-  --max-width: 1120px;
+  --topbar-height: 66px;
+  --max-width: 1180px;
 
-  --shadow-sm: 0 2px 8px rgba(2, 6, 23, 0.32);
-  --shadow-md: 0 12px 30px rgba(2, 6, 23, 0.48);
-  --shadow-lg: 0 24px 60px rgba(2, 6, 23, 0.65);
+  /* Shadows & glows */
+  --shadow-sm: 0 4px 16px rgba(1, 4, 14, 0.42);
+  --shadow-md: 0 14px 36px rgba(1, 4, 14, 0.56);
+  --shadow-lg: 0 26px 68px rgba(1, 4, 14, 0.72);
+  --glow-cyan: 0 0 24px rgba(34, 211, 238, 0.32);
+  --glow-indigo: 0 0 24px rgba(99, 102, 241, 0.34);
 
-  --transition-fast: 140ms ease;
-  --transition-base: 220ms ease;
+  /* Emil-inspired custom motion curves */
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --transition-fast: 150ms var(--ease-out);
+  --transition-base: 240ms var(--ease-out);
 }
 
 [data-avatar-color="#2563eb"] { --avatar-bg: #2563eb; }
@@ -61,7 +124,150 @@
 [data-avatar-color="#9333ea"] { --avatar-bg: #9333ea; }
 [data-avatar-color="#db2777"] { --avatar-bg: #db2777; }
 
-[data-game="wordle"] { --game-accent: #538d4e; }
-[data-game="krillion"] { --game-accent: #38bdf8; }
-[data-game="wordbomb"] { --game-accent: #f97316; }
-[data-game="higherlower"] { --game-accent: #a78bfa; }
+[data-game="higherlower"] {
+  --game-accent: #c084fc;
+  --game-accent-bright: #e9d5ff;
+  --game-accent-strong: #9333ea;
+  --game-accent-border: rgba(192, 132, 252, 0.56);
+  --game-accent-border-soft: rgba(168, 85, 247, 0.28);
+  --game-accent-bg: #140b29;
+  --game-accent-bg-deep: #0b0618;
+  --game-accent-glow: rgba(168, 85, 247, 0.34);
+  --game-badge-bg: rgba(147, 51, 234, 0.28);
+  --game-badge-text: #e9d5ff;
+  --game-btn-top: #c084fc;
+  --game-btn-bottom: #7e22ce;
+  --game-btn-edge: rgba(233, 213, 255, 0.72);
+  --game-canvas: #0b0618;
+  --game-surface: rgba(20, 11, 41, 0.9);
+  --game-elevated: #1e123c;
+  --game-hover: #2b1a54;
+  --game-glass: rgba(13, 7, 28, 0.86);
+  --game-aurora-1: rgba(192, 132, 252, 0.2);
+  --game-aurora-2: rgba(124, 58, 237, 0.16);
+  --game-aurora-3: rgba(244, 63, 94, 0.1);
+  --game-grid-dot: rgba(192, 132, 252, 0.15);
+  --game-grid-line: rgba(168, 85, 247, 0.055);
+  --game-beam-mid: rgba(216, 180, 254, 0.95);
+  --game-beam-edge: rgba(168, 85, 247, 0.2);
+  --game-wordmark-start: #f5f3ff;
+  --game-wordmark-end: #c084fc;
+  --game-nav-active-top: rgba(126, 34, 206, 0.58);
+  --game-nav-active-bottom: rgba(76, 29, 149, 0.78);
+  --game-row-tint: rgba(192, 132, 252, 0.09);
+  --game-row-self: rgba(168, 85, 247, 0.18);
+  --game-focus-ring: rgba(192, 132, 252, 0.22);
+  --game-input-bg: rgba(12, 6, 26, 0.9);
+  --game-code-bg: rgba(14, 7, 30, 0.94);
+}
+
+[data-game="krillion"] {
+  --game-accent: #38bdf8;
+  --game-accent-bright: #bae6fd;
+  --game-accent-strong: #0284c7;
+  --game-accent-border: rgba(56, 189, 248, 0.54);
+  --game-accent-border-soft: rgba(56, 189, 248, 0.26);
+  --game-accent-bg: #071929;
+  --game-accent-bg-deep: #04101c;
+  --game-accent-glow: rgba(34, 211, 238, 0.32);
+  --game-badge-bg: rgba(14, 165, 233, 0.24);
+  --game-badge-text: #bae6fd;
+  --game-btn-top: #38bdf8;
+  --game-btn-bottom: #0369a1;
+  --game-btn-edge: rgba(186, 230, 253, 0.72);
+  --game-canvas: #030e1a;
+  --game-surface: rgba(7, 25, 41, 0.9);
+  --game-elevated: #0b2640;
+  --game-hover: #123659;
+  --game-glass: rgba(4, 15, 28, 0.86);
+  --game-aurora-1: rgba(56, 189, 248, 0.2);
+  --game-aurora-2: rgba(14, 165, 233, 0.14);
+  --game-aurora-3: rgba(45, 212, 191, 0.12);
+  --game-grid-dot: rgba(56, 189, 248, 0.16);
+  --game-grid-line: rgba(56, 189, 248, 0.055);
+  --game-beam-mid: rgba(125, 211, 252, 0.95);
+  --game-beam-edge: rgba(14, 165, 233, 0.22);
+  --game-wordmark-start: #e0f2fe;
+  --game-wordmark-end: #38bdf8;
+  --game-nav-active-top: rgba(2, 132, 199, 0.56);
+  --game-nav-active-bottom: rgba(8, 51, 68, 0.78);
+  --game-row-tint: rgba(56, 189, 248, 0.08);
+  --game-row-self: rgba(14, 165, 233, 0.18);
+  --game-focus-ring: rgba(56, 189, 248, 0.22);
+  --game-input-bg: rgba(3, 14, 26, 0.9);
+  --game-code-bg: rgba(4, 15, 28, 0.94);
+}
+
+[data-game="wordbomb"] {
+  --game-accent: #fb923c;
+  --game-accent-bright: #fed7aa;
+  --game-accent-strong: #ea580c;
+  --game-accent-border: rgba(251, 146, 60, 0.58);
+  --game-accent-border-soft: rgba(249, 115, 22, 0.3);
+  --game-accent-bg: #1e0f08;
+  --game-accent-bg-deep: #120804;
+  --game-accent-glow: rgba(249, 115, 22, 0.34);
+  --game-badge-bg: rgba(234, 88, 12, 0.28);
+  --game-badge-text: #fed7aa;
+  --game-btn-top: #fb923c;
+  --game-btn-bottom: #c2410c;
+  --game-btn-edge: rgba(255, 237, 213, 0.72);
+  --game-canvas: #120805;
+  --game-surface: rgba(30, 15, 8, 0.9);
+  --game-elevated: #2b160d;
+  --game-hover: #3c2013;
+  --game-glass: rgba(20, 9, 5, 0.86);
+  --game-aurora-1: rgba(251, 146, 60, 0.2);
+  --game-aurora-2: rgba(239, 68, 68, 0.14);
+  --game-aurora-3: rgba(245, 158, 11, 0.12);
+  --game-grid-dot: rgba(251, 146, 60, 0.15);
+  --game-grid-line: rgba(249, 115, 22, 0.055);
+  --game-beam-mid: rgba(253, 186, 116, 0.95);
+  --game-beam-edge: rgba(249, 115, 22, 0.22);
+  --game-wordmark-start: #fff7ed;
+  --game-wordmark-end: #fb923c;
+  --game-nav-active-top: rgba(194, 65, 12, 0.62);
+  --game-nav-active-bottom: rgba(124, 45, 18, 0.8);
+  --game-row-tint: rgba(251, 146, 60, 0.09);
+  --game-row-self: rgba(249, 115, 22, 0.18);
+  --game-focus-ring: rgba(251, 146, 60, 0.22);
+  --game-input-bg: rgba(16, 8, 5, 0.9);
+  --game-code-bg: rgba(20, 9, 5, 0.94);
+}
+
+[data-game="wordle"] {
+  --game-accent: #34d399;
+  --game-accent-bright: #bbf7d0;
+  --game-accent-strong: #16a34a;
+  --game-accent-border: rgba(52, 211, 153, 0.56);
+  --game-accent-border-soft: rgba(52, 211, 153, 0.28);
+  --game-accent-bg: #071c14;
+  --game-accent-bg-deep: #04120c;
+  --game-accent-glow: rgba(34, 197, 94, 0.32);
+  --game-badge-bg: rgba(22, 163, 74, 0.28);
+  --game-badge-text: #bbf7d0;
+  --game-btn-top: #4ade80;
+  --game-btn-bottom: #15803d;
+  --game-btn-edge: rgba(220, 252, 231, 0.72);
+  --game-canvas: #04110c;
+  --game-surface: rgba(7, 28, 20, 0.9);
+  --game-elevated: #0c2b20;
+  --game-hover: #143d2e;
+  --game-glass: rgba(4, 18, 13, 0.86);
+  --game-aurora-1: rgba(52, 211, 153, 0.2);
+  --game-aurora-2: rgba(22, 163, 74, 0.14);
+  --game-aurora-3: rgba(234, 179, 8, 0.1);
+  --game-grid-dot: rgba(52, 211, 153, 0.15);
+  --game-grid-line: rgba(52, 211, 153, 0.055);
+  --game-beam-mid: rgba(134, 239, 172, 0.95);
+  --game-beam-edge: rgba(34, 197, 94, 0.22);
+  --game-wordmark-start: #ecfdf5;
+  --game-wordmark-end: #34d399;
+  --game-nav-active-top: rgba(21, 128, 61, 0.6);
+  --game-nav-active-bottom: rgba(20, 83, 45, 0.8);
+  --game-row-tint: rgba(52, 211, 153, 0.09);
+  --game-row-self: rgba(34, 197, 94, 0.18);
+  --game-focus-ring: rgba(52, 211, 153, 0.22);
+  --game-input-bg: rgba(4, 17, 12, 0.9);
+  --game-code-bg: rgba(4, 18, 12, 0.94);
+}

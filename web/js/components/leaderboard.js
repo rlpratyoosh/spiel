@@ -6,6 +6,7 @@ export function renderLeaderboard(containerEl, { router, user, games = [], slug 
   let active = true;
 
   const activeSlug = slug || games[0]?.meta?.slug || "wordle";
+  document.documentElement.setAttribute("data-game", activeSlug);
 
   const panelId = `leaderboard-panel-${activeSlug}`;
   const tabEls = games.map((g, idx) => {
@@ -107,6 +108,9 @@ export function renderLeaderboard(containerEl, { router, user, games = [], slug 
 
   return () => {
     active = false;
+    if (document.documentElement.getAttribute("data-game") === activeSlug) {
+      document.documentElement.removeAttribute("data-game");
+    }
     clear(containerEl);
   };
 }

@@ -93,7 +93,9 @@ export function renderLobby(containerEl, { router, user, games = [], roomCode, s
         if (nextSnap.game_config && typeof nextSnap.game_config === "object") {
           draftConfig = { ...nextSnap.game_config };
         }
-        if (nextStatus === "lobby" || (prevStatus !== "playing" && nextStatus === "playing")) {
+        if (nextStatus === "lobby") {
+          lastGameState = null;
+        } else if (prevStatus !== "playing" && nextStatus === "playing") {
           lastGameState = nextSnap.game_state || null;
         } else if (nextSnap.game_state) {
           lastGameState = nextSnap.game_state;

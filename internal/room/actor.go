@@ -1085,13 +1085,12 @@ func (a *Actor) handleStart(ctx context.Context, userID uuid.UUID, now time.Time
 		a.soloRec.UpdatedAt = now
 		a.mu.Unlock()
 
-		if err := a.applyTransition(ctx, tr, now, nil); err != nil {
+		if err := a.applyTransitionWithSnapshot(ctx, tr, now, true); err != nil {
 			a.mu.Lock()
 			a.soloRec = prevRec
 			a.mu.Unlock()
 			return err
 		}
-		a.publishSnapshot(ctx, nil)
 		return nil
 	}
 
@@ -1170,14 +1169,13 @@ func (a *Actor) handleStart(ctx context.Context, userID uuid.UUID, now time.Time
 	}
 	a.mu.Unlock()
 
-	if err := a.applyTransition(ctx, tr, now, nil); err != nil {
+	if err := a.applyTransitionWithSnapshot(ctx, tr, now, true); err != nil {
 		a.mu.Lock()
 		a.roomRec = prevRec
 		a.players = prevPlayers
 		a.mu.Unlock()
 		return err
 	}
-	a.publishSnapshot(ctx, nil)
 	return nil
 }
 
@@ -1262,6 +1260,10 @@ func (a *Actor) handleGameAction(ctx context.Context, userID uuid.UUID, payload 
 }
 
 func (a *Actor) applyTransition(ctx context.Context, tr game.Transition, now time.Time, _ *uuid.UUID) error {
+	return a.applyTransitionWithSnapshot(ctx, tr, now, false)
+}
+
+func (a *Actor) applyTransitionWithSnapshot(ctx context.Context, tr game.Transition, now time.Time, emitSnapshot bool) error {
 	// SkipCheckpoint transitions never overwrite durable state, never increment seq,
 	// never write Redis, and publish events with Ephemeral: true.
 	if tr.SkipCheckpoint {
@@ -1341,6 +1343,9 @@ func (a *Actor) applyTransition(ctx context.Context, tr game.Transition, now tim
 		a.mu.Unlock()
 	}
 
+	if emitSnapshot {
+		a.publishSnapshot(ctx, nil)
+	}
 	for _, evt := range tr.Events {
 		a.publishEvent(ctx, evt, false)
 	}
@@ -1720,13 +1725,17 @@ func (a *Actor) SnapshotFor(viewerID uuid.UUID) (*RoomSnapshot, string) {
 }
 
 func (a *Actor) snapshotForLocked(viewerID uuid.UUID) (*RoomSnapshot, string) {
+	return a.buildSnapshotLocked(viewerID, true)
+}
+
+func (a *Actor) buildSnapshotLocked(viewerID uuid.UUID, includeGameState bool) (*RoomSnapshot, string) {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
 
 	nowMs := time.Now().UTC().UnixMilli()
 	effectiveViewer := a.viewerIDForSeatLocked(viewerID)
 	var gameState json.RawMessage
-	if a.plugin != nil && a.state != nil {
+	if includeGameState && a.plugin != nil && a.state != nil {
 		if view, err := a.plugin.ViewForPlayer(a.state, effectiveViewer); err == nil {
 			gameState = view
 		}
@@ -1802,10 +1811,13 @@ func (a *Actor) publishSnapshot(ctx context.Context, targetUserID *uuid.UUID) {
 		return
 	}
 	var viewer uuid.UUID
+	includeGameState := targetUserID != nil
 	if targetUserID != nil {
 		viewer = *targetUserID
 	}
-	snap, channel := a.snapshotForLocked(viewer)
+	// Broadcast snapshots must omit game_state so they never overwrite players'
+	// personalized views with the uuid.Nil spectator view.
+	snap, channel := a.buildSnapshotLocked(viewer, includeGameState)
 	msgBytes, err := json.Marshal(serverEnvelope{
 		Type:        msgRoomSnapshot,
 		Payload:     snap,

@@ -166,4 +166,40 @@ func TestStaticHandlers_RegisteredGameAssets(t *testing.T) {
 			}
 		})
 	}
+
+	for _, target := range []string{
+		"/",
+		"/js/main.js",
+		"/games/wordle/theme.css",
+		"/games/wordle/game.js",
+	} {
+		t.Run("cache_headers_"+target, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, target, nil)
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+
+			if rec.Code != http.StatusOK {
+				t.Fatalf("GET %s status = %d, want 200", target, rec.Code)
+			}
+			if cc := rec.Header().Get("Cache-Control"); cc != "no-cache" {
+				t.Errorf("GET %s Cache-Control = %q, want %q", target, cc, "no-cache")
+			}
+			etag := rec.Header().Get("ETag")
+			if etag == "" {
+				t.Fatalf("GET %s missing ETag header", target)
+			}
+
+			reval := httptest.NewRequest(http.MethodGet, target, nil)
+			reval.Header.Set("If-None-Match", etag)
+			revalRec := httptest.NewRecorder()
+			h.ServeHTTP(revalRec, reval)
+
+			if revalRec.Code != http.StatusNotModified {
+				t.Errorf("conditional GET %s status = %d, want 304", target, revalRec.Code)
+			}
+			if revalRec.Body.Len() != 0 {
+				t.Errorf("conditional GET %s returned %d bytes, want empty body", target, revalRec.Body.Len())
+			}
+		})
+	}
 }

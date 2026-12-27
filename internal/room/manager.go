@@ -104,6 +104,7 @@ func (m *Manager) CreateRoom(ctx context.Context, host auth.User) (string, error
 	}
 
 	actor := newRoomActor(m, rec, players, nil, nil, nil)
+	actor.pendingHostGrace = true
 	actor.profiles[host.ID] = playerProfile{
 		UserID:      host.ID,
 		Username:    host.Username,

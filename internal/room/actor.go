@@ -39,6 +39,7 @@ type Actor struct {
 	allDiscTimer        *time.Timer
 	idleTimer           *time.Timer
 	pendingFinish       bool
+	pendingHostGrace    bool
 	needsRecoveryTimers bool
 	closed              bool
 
@@ -208,6 +209,10 @@ func (a *Actor) run(ctx context.Context) {
 		a.needsRecoveryTimers = false
 		a.startRecoveryTimers(time.Now().UTC())
 	}
+	if a.pendingHostGrace {
+		a.pendingHostGrace = false
+		a.startInitialHostGrace()
+	}
 
 	var tickTimer *time.Timer
 	defer func() {
@@ -267,6 +272,21 @@ func (a *Actor) run(ctx context.Context) {
 			}
 		}
 	}
+}
+
+func (a *Actor) startInitialHostGrace() {
+	if a.mode != game.ModeMultiplayer || a.manager.reconnectGrace <= 0 {
+		return
+	}
+	a.mu.RLock()
+	hostID := a.roomRec.HostID
+	seat, ok := a.players[hostID]
+	a.mu.RUnlock()
+	if !ok || seat.TabCount > 0 {
+		return
+	}
+	// Schedule expiry without flickering the newly created host seat to "reconnecting".
+	a.scheduleGraceTimer(hostID, a.manager.reconnectGrace)
 }
 
 func (a *Actor) startRecoveryTimers(now time.Time) {
@@ -691,7 +711,7 @@ func (a *Actor) handleGraceExpired(ctx context.Context, userID uuid.UUID, timerS
 
 	a.mu.Lock()
 	seat, ok := a.players[userID]
-	if !ok || seat.TabCount > 0 || seat.Status != redisstore.SeatReconnecting {
+	if !ok || seat.TabCount > 0 || (seat.Status != redisstore.SeatReconnecting && seat.Status != redisstore.SeatConnected) {
 		a.mu.Unlock()
 		delete(a.graceTimers, userID)
 		return
@@ -808,6 +828,28 @@ func (a *Actor) handleLeave(ctx context.Context, userID uuid.UUID, now time.Time
 		return true
 	}
 
+	a.mu.RLock()
+	curStatus := a.roomRec.Status
+	hasActive := a.hasActiveNonForfeitedLocked()
+	hasSpec := a.hasConnectedSpectatorLocked()
+	allDisc := a.allPlayersDisconnectedLocked()
+	a.mu.RUnlock()
+
+	if curStatus == redisstore.RoomStatusPlaying {
+		if !hasActive && !hasSpec {
+			a.abandonMultiplayerMatch(ctx, now)
+			return true
+		}
+		if allDisc && a.allDiscTimer == nil && a.manager.reconnectGrace > 0 {
+			a.allDiscTimer = time.AfterFunc(a.manager.reconnectGrace, func() {
+				a.EnqueueControl(ControlCommand{
+					Kind: CtrlAbandonAllDisconnected,
+					At:   time.Now().UTC(),
+				})
+			})
+		}
+	}
+
 	_ = a.checkpointAndBump(ctx)
 	a.publishSnapshot(ctx, nil)
 	return false
@@ -854,6 +896,24 @@ func (a *Actor) handleKick(ctx context.Context, targetID uuid.UUID, now time.Tim
 		if tr, err := a.plugin.OnPlayerDisconnect(a.state, targetID, now); err == nil {
 			_ = a.applyTransition(ctx, tr, now, nil)
 		}
+	}
+
+	a.mu.RLock()
+	curStatus := a.roomRec.Status
+	hasActive := a.hasActiveNonForfeitedLocked()
+	hasSpec := a.hasConnectedSpectatorLocked()
+	remaining := len(a.players)
+	a.mu.RUnlock()
+	if remaining == 0 {
+		a.handleShutdown(ctx, false)
+		if a.manager.roomStore != nil {
+			_ = a.manager.roomStore.DeleteRoom(ctx, a.code)
+		}
+		return nil
+	}
+	if curStatus == redisstore.RoomStatusPlaying && !hasActive && !hasSpec {
+		a.abandonMultiplayerMatch(ctx, now)
+		return nil
 	}
 
 	_ = a.checkpointAndBump(ctx)
@@ -912,6 +972,16 @@ func (a *Actor) handleUserDeleted(ctx context.Context, userID uuid.UUID, now tim
 		if a.manager.roomStore != nil {
 			_ = a.manager.roomStore.DeleteRoom(ctx, a.code)
 		}
+		return true
+	}
+
+	a.mu.RLock()
+	curStatus := a.roomRec.Status
+	hasActive := a.hasActiveNonForfeitedLocked()
+	hasSpec := a.hasConnectedSpectatorLocked()
+	a.mu.RUnlock()
+	if curStatus == redisstore.RoomStatusPlaying && !hasActive && !hasSpec {
+		a.abandonMultiplayerMatch(ctx, now)
 		return true
 	}
 
@@ -1679,6 +1749,24 @@ func (a *Actor) allPlayersDisconnectedLocked() bool {
 		}
 	}
 	return true
+}
+
+func (a *Actor) hasActiveNonForfeitedLocked() bool {
+	for _, seat := range a.players {
+		if seat.Status == redisstore.SeatConnected || seat.Status == redisstore.SeatReconnecting {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *Actor) hasConnectedSpectatorLocked() bool {
+	for _, seat := range a.players {
+		if seat.Status == redisstore.SeatSpectating && seat.TabCount > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 func (a *Actor) sortedActivePlayersLocked() []game.MatchPlayer {

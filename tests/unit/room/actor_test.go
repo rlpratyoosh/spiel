@@ -202,3 +202,47 @@ func TestRoomManager_MultiTabAndGraceAndDailyLeave(t *testing.T) {
 		t.Fatalf("expected CodeTooManyRooms, got %v", err)
 	}
 }
+
+func TestRoomManager_AllLeaveMidMatchFreesHostedSlot(t *testing.T) {
+	mgr := newTestManager()
+	defer func() { _ = mgr.Shutdown(context.Background()) }()
+
+	host := makeUser("host")
+	guest := makeUser("guest")
+
+	code, err := mgr.CreateRoom(context.Background(), host)
+	if err != nil {
+		t.Fatalf("CreateRoom: %v", err)
+	}
+	actor, _ := mgr.GetRoomActor(code)
+
+	if _, _, err := mgr.JoinRoom(context.Background(), code, guest); err != nil {
+		t.Fatalf("JoinRoom: %v", err)
+	}
+
+	reply := make(chan error, 1)
+	selPayload, _ := json.Marshal(map[string]any{"game_slug": "dummy", "config": map[string]any{}})
+	_ = actor.EnqueueAction(room.ActionCommand{UserID: host.ID, Type: "lobby.select_game", Payload: selPayload, ReplyCh: reply})
+	if err := <-reply; err != nil {
+		t.Fatalf("select_game: %v", err)
+	}
+	readyPayload, _ := json.Marshal(map[string]any{"ready": true})
+	_ = actor.EnqueueAction(room.ActionCommand{UserID: guest.ID, Type: "lobby.set_ready", Payload: readyPayload, ReplyCh: reply})
+	if err := <-reply; err != nil {
+		t.Fatalf("set_ready: %v", err)
+	}
+	_ = actor.EnqueueAction(room.ActionCommand{UserID: host.ID, Type: "lobby.start", ReplyCh: reply})
+	if err := <-reply; err != nil {
+		t.Fatalf("start: %v", err)
+	}
+
+	done := make(chan error, 1)
+	actor.EnqueueControl(room.ControlCommand{Kind: room.CtrlLeave, UserID: guest.ID, Done: done})
+	<-done
+	actor.EnqueueControl(room.ControlCommand{Kind: room.CtrlLeave, UserID: host.ID, Done: done})
+	<-done
+
+	if _, stillThere := mgr.GetRoomActor(code); stillThere {
+		t.Fatal("expected room to be abandoned and unregistered once all players left mid-match")
+	}
+}

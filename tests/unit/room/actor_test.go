@@ -71,6 +71,25 @@ func TestRoomManager_RoomCodeJoinAndLeaveLifecycle(t *testing.T) {
 		t.Fatalf("select_game failed: %v", err)
 	}
 
+	// Starting while guest is not ready must fail with CodeInvalidRoomState.
+	if err := actor.EnqueueAction(room.ActionCommand{UserID: host.ID, Type: "lobby.start", ReplyCh: reply}); err != nil {
+		t.Fatalf("enqueue unready start: %v", err)
+	}
+	if err := <-reply; err == nil {
+		t.Fatal("expected start to fail while guest is not ready")
+	} else if ae, ok := apperr.As(err); !ok || ae.Code != apperr.CodeInvalidRoomState {
+		t.Fatalf("expected CodeInvalidRoomState for unready guest, got %v", err)
+	}
+
+	// Guest readies up, then host starts match.
+	readyPayload, _ := json.Marshal(map[string]any{"ready": true})
+	if err := actor.EnqueueAction(room.ActionCommand{UserID: guest.ID, Type: "lobby.set_ready", Payload: readyPayload, ReplyCh: reply}); err != nil {
+		t.Fatalf("enqueue set_ready: %v", err)
+	}
+	if err := <-reply; err != nil {
+		t.Fatalf("set_ready failed: %v", err)
+	}
+
 	if err := actor.EnqueueAction(room.ActionCommand{UserID: host.ID, Type: "lobby.start", ReplyCh: reply}); err != nil {
 		t.Fatalf("enqueue start: %v", err)
 	}

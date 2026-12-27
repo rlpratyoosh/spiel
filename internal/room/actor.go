@@ -1131,6 +1131,18 @@ func (a *Actor) handleStart(ctx context.Context, userID uuid.UUID, now time.Time
 		a.mu.Unlock()
 		return apperr.New(apperr.CodePlayerCountOutOfRange, "player count out of range for selected game")
 	}
+	if a.roomRec.Status == redisstore.RoomStatusLobby {
+		for _, ap := range activePlayers {
+			if ap.UserID == a.roomRec.HostID {
+				continue
+			}
+			if seat, ok := a.players[ap.UserID]; ok && !seat.Ready {
+				a.players = prevPlayers
+				a.mu.Unlock()
+				return apperr.New(apperr.CodeInvalidRoomState, "all players must be ready before starting")
+			}
+		}
+	}
 	cfg := a.roomRec.GameConfig
 	prevRec := a.roomRec
 	a.mu.Unlock()

@@ -181,6 +181,8 @@ export function renderLobby(containerEl, { router, user, games = [], roomCode, s
     const minPlayers = selectedItem?.meta?.min_players || 1;
     const maxPlayers = selectedItem?.meta?.max_players || 16;
     const countOk = Boolean(selectedItem) && players.length >= minPlayers && players.length <= maxPlayers;
+    const allReady = players.every((p) => p.is_host || p.status === "spectating" || p.status === "forfeited" || Boolean(p.ready));
+    const canStart = countOk && allReady;
 
     const picker = el("div", { class: "game-picker" },
       games.map((item) => {
@@ -229,13 +231,15 @@ export function renderLobby(containerEl, { router, user, games = [], roomCode, s
 
     const startHint = isHost && selectedItem && !countOk
       ? el("span", { class: "muted" }, `Needs ${minPlayers}-${maxPlayers} players (currently ${players.length}).`)
-      : null;
+      : isHost && selectedItem && !allReady
+        ? el("span", { class: "muted" }, "Waiting for all players to ready up.")
+        : null;
 
     const startBtn = isHost
       ? el("button", {
           class: "btn btn--primary",
           type: "button",
-          disabled: !countOk,
+          disabled: !canStart,
           onClick: () => {
             if (audioCue) audioCue("start");
             socket.send("lobby.start", {});

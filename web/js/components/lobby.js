@@ -16,6 +16,7 @@ export function renderLobby(containerEl, { router, user, games = [], roomCode, s
   let lastMatchFinished = null;
   let mountedGame = null;
   let mountingSlug = null;
+  let mountToken = 0;
   let disposed = false;
   let draftConfig = {};
 
@@ -147,6 +148,7 @@ export function renderLobby(containerEl, { router, user, games = [], roomCode, s
   );
 
   function unmountActiveGame() {
+    mountToken += 1;
     if (mountedGame) {
       try {
         mountedGame.unmount();
@@ -332,6 +334,9 @@ export function renderLobby(containerEl, { router, user, games = [], roomCode, s
       }
       return;
     }
+    if (existingStage && mountingSlug === slug) {
+      return;
+    }
 
     unmountActiveGame();
     clear(bodyEl);
@@ -348,6 +353,7 @@ export function renderLobby(containerEl, { router, user, games = [], roomCode, s
     const me = (snapshot.players || []).find((p) => p.user_id === currentUserId);
     const isSpectator = Boolean(me && (me.status === "spectating" || me.status === "forfeited"));
     mountingSlug = slug;
+    const token = ++mountToken;
     const ctx = {
       sendAction(type, payload = {}) {
         socket.send("game.action", { type, payload });
@@ -361,7 +367,7 @@ export function renderLobby(containerEl, { router, user, games = [], roomCode, s
 
     mountGame(stageEl, slug, ctx)
       .then((handle) => {
-        if (disposed || mountingSlug !== slug) {
+        if (disposed || token !== mountToken || mountingSlug !== slug) {
           handle.unmount();
           return;
         }
@@ -371,7 +377,7 @@ export function renderLobby(containerEl, { router, user, games = [], roomCode, s
         }
       })
       .catch((err) => {
-        if (disposed || mountingSlug !== slug) return;
+        if (disposed || token !== mountToken || mountingSlug !== slug) return;
         clear(stageEl);
         stageEl.appendChild(el("div", { class: "error-banner" }, err?.message || "Failed to load game plugin."));
       });

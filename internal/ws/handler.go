@@ -355,6 +355,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 					return
 				case raw, ok := <-subCh:
 					if !ok {
+						cancelConn()
 						return
 					}
 					var env redisstore.Envelope
